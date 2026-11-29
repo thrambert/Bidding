@@ -109,20 +109,17 @@ class Bid:
         return False
 
     def first_bid_above(self, for_suit: MetaSuit = None) -> Bid:
-        next_suit_rank = self.suit.rank + 1 if self.suit.rank < 3 else 0
-        suit = for_suit if for_suit else MetaSuit.from_rank(next_suit_rank)
+        """Returns first suit bid higher than self, in given suit if filled, else in closest"""
+        suit = for_suit if for_suit else self.suit.next_suit()
         level = self.level + (1 if suit <= self.suit else 0)
         return Bid(str(level) + suit.code)
 
     def first_bid_above_or_pass(self, suit: MetaSuit) -> Bid:
-        """
-        Returns a bid in given suit above self bid, or pass if self suit equals
-        given suit.
-        """
+        """Returns a bid in given suit above self bid, or pass if self suit equals given suit"""
         if suit == self.suit:
             return Bid(SpecialBid.PASS.code)
-        level = self.level + (0 if self.suit < suit else 1)
-        return Bid(str(level) + suit.code)
+        else:
+            return self.first_bid_above(suit)
 
     def replace_suit_with(self, suit_code: str) -> Bid:
         """Returns a new bid in which suit code is replaced by given one"""
@@ -140,6 +137,21 @@ class Bid:
         if bid.level not in range(1, 8):
             return False
         return bid.suit or bid.a_symbol
+
+    @staticmethod
+    def game_bid(suit: MetaSuit) -> Bid:
+        """Returns bid for game (manche) in given suit or no_trump"""
+        return Bid(str(suit.game_level()) + suit.code)
+
+    @staticmethod
+    def best_level(points: int) -> int:
+        """Returns highest level of bid allowed for given points of the camp"""
+        if points < 20:
+            return 0
+        elif points > 40:
+            return 7
+        else:
+            return _POINTS_TABLE[points]
 
 
 class Forcing(Enum):
@@ -183,3 +195,29 @@ class SuitsToStop(Enum):
             if item.value == value:
                 return item
         return None
+
+
+# Nbr of points to allow a bid at a given level
+_POINTS_TABLE = {
+    20: 1,
+    21: 1,
+    22: 1,
+    23: 2,
+    24: 2,
+    25: 3,
+    26: 3,
+    27: 4,
+    28: 4,
+    29: 4,
+    30: 5,
+    31: 5,
+    32: 5,
+    33: 6,
+    34: 6,
+    35: 6,
+    36: 6,
+    37: 7,
+    38: 7,
+    39: 7,
+    40: 7,
+}

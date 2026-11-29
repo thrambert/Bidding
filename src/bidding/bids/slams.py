@@ -50,10 +50,10 @@ class Slam:
         QUEEN_R = (4,)  # response
         STOP = 5
 
-    def __init__(self, camp: Camp, trump: MetaSuit, nbr_trumps: int, points: int, partner_bid: Bid):
+    def __init__(self, camp: Camp, trump: MetaSuit, nbr: int, points: int, partner_bid: Bid):
         self.camp = camp
         self.trump = trump
-        self.trumps_count = nbr_trumps
+        self.trumps_count = nbr
         self.camp_points = points
         self.ask_for_queen_bid: Bid = None
         self.stage = self.Stage.KEYS_ASK if partner_bid.raw == "4SA" else self.Stage.CTRLS
@@ -86,14 +86,14 @@ class Slam:
         hand_ctrls: set[str] = hand.controlled_suit_codes()
         if ctrls | hand_ctrls | {self.trump.code} == set(MetaSuit.four_suit_codes()):
             # Camp has all controls
-            if self._possible_level() >= 6:
+            if Bid.best_level(self.camp_points) >= 6:
                 self.stage = self.Stage.KEYS_ASK
                 return BidSense(id=0, raw_bid="4SA")
             else:
-                return BidSense(id=0, raw_bid=self._trump_mini_raw_bid())
+                return BidSense(id=0, raw_bid=self._trump_game_raw_bid())
         else:
             bid = self._new_ctrl(partner_bid, ctrls, hand_ctrls)
-            raw_bid = bid.raw if bid else self._trump_mini_raw_bid()
+            raw_bid = bid.raw if bid else self._trump_game_raw_bid()
             return BidSense(id=0, raw_bid=raw_bid, suit_control=True)
 
     def _new_ctrl(self, partner_bid: Bid, ctrls: set, hand_ctrls: set) -> Bid | None:
@@ -119,9 +119,9 @@ class Slam:
     def _blackwood_redemand(self, hand: RichHand, partner_bid: Bid) -> BidSense:
         camp_nbr_keys, camp_has_queen = self._get_camp_keys(hand, partner_bid.raw)
         if camp_nbr_keys <= 3:
-            next_raw_bid = self._trump_mini_raw_bid()
+            next_raw_bid = self._trump_game_raw_bid()
         elif camp_nbr_keys == 5 or self.trumps_count >= 9 or camp_has_queen:
-            next_raw_bid = self._slam_bid(self._possible_level())
+            next_raw_bid = self._slam_bid(Bid.best_level(self.camp_points))
         else:
             next_raw_bid = self._ask_for_queen_bid(partner_bid)
         return BidSense(id=0, raw_bid=next_raw_bid)
@@ -149,28 +149,27 @@ class Slam:
         if partner_has_king:
             ranks = hand.suits[partner_bid.suit]
             save_a_loss = (
-                len(ranks) >= 2 and ranks[0] in {Rank.ACE, Rank.QUEEN} and ranks[1].value[0] <= 10
+                len(ranks) >= 2 and \
+                ranks[0] in {Rank.ACE, Rank.QUEEN} and \
+                ranks[1].value[0] <= 10
             )
             next_raw_bid = ("7" if save_a_loss else "6") + self.trump.code
             return BidSense(id=0, raw_bid=next_raw_bid)
         else:
             return BidSense.passe()
 
-    def _trump_mini_raw_bid(self) -> str:
+    def _trump_game_raw_bid(self) -> str:
+        """Returns bid for game (manche) or just higher if game has been exceeded"""
         self.stage = self.Stage.STOP
-        return self.last_normal_bid.first_bid_above_or_pass(self.trump).raw
+        game_bid = Bid.game_bid(self.trump)
+        if game_bid > self.last_normal_bid:
+            return game_bid.raw
+        else:
+            return self.last_normal_bid.first_bid_above_or_pass(self.trump).raw
 
     def _slam_bid(self, level: int) -> str:
         self.stage = self.Stage.STOP
         return str(level) + self.trump.code
-
-    def _possible_level(self) -> int:
-        if self.camp_points >= 37:
-            return 7
-        elif self.camp_points >= 33:
-            return 6
-        else:
-            return 5
 
     def _remaining_controls(self, ctrls: set[str]) -> set[str]:
         suits_wo_trump = [s for s in MetaSuit.four_suits() if s != self.trump]
@@ -193,7 +192,7 @@ class Slam:
             self.ask_for_queen_bid = next_bid
             return next_bid.raw
         else:
-            return self._trump_mini_raw_bid()
+            return self._trump_game_raw_bid()
 
     def _get_most_economical_king_suit_wo_trump(self, hand: RichHand) -> str:
         """Returns lowest suit code except trump which has a king, from given hand."""

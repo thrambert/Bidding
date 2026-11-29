@@ -13,7 +13,7 @@ class BidProducer:
 
     Properties
     slam:             An instance to manage slam bids sequences for a given camp.
-                      Only 1st camp starting controls or blackwood gets slam instance.
+                        Only 1st camp starting controls or blackwood gets slam instance.
     haze:             Information on each player's hand deducted from bidding.
     rank:             Rank of the current player who has to make a bid
     camp:             Camp the player belongs to.
@@ -22,30 +22,6 @@ class BidProducer:
     last_normal_bid:  Last bid made which was not a special one (X, XX, passe).
     forcing:          Forcing indication in partner last bid.
     """
-
-    POINTS_TABLE = {
-        20: 1,
-        21: 1,
-        22: 1,
-        23: 2,
-        24: 2,
-        25: 3,
-        26: 3,
-        27: 4,
-        28: 4,
-        29: 4,
-        30: 5,
-        31: 5,
-        32: 5,
-        33: 6,
-        34: 6,
-        35: 6,
-        36: 6,
-        37: 7,
-        38: 7,
-        39: 7,
-        40: 7,
-    }
 
     def __init__(self, haze: Haze):
         self.haze = haze
@@ -68,7 +44,7 @@ class BidProducer:
         self._update_properties(record)
         fit = self.haze.fit(hand.cards_count, self.partner_rank)
         camp_points = self._compute_camp_points(hand, fit)
-        over = self.last_normal_bid.level > self._max_possible_level(camp_points)
+        over = self.last_normal_bid.level > Bid.best_level(camp_points)
 
         # if fit:
         #    print(f"BidProducer, fit de {fit.total_cards} {fit.suit.text} et {camp_points} pts.")
@@ -143,11 +119,3 @@ class BidProducer:
         else:
             player_points = hand.points_HL
         return player_points + self.haze.hands[self.partner_rank].points.min
-
-    def _max_possible_level(self, points: int) -> int:
-        if points < 20:
-            return 0
-        elif points > 40:
-            return 7
-        else:
-            return self.POINTS_TABLE[points]

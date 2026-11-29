@@ -13,7 +13,7 @@ from bidding.deals.deal_engines import DealMaker, Vulnerability
 from bidding.views.mats import BidChaining
 
 # cards by suits spades,...,clubs for test deal:
-TEST_HANDS = []
+TEST_HANDS = ['9-A85-AKJT532-T9', 'J2-KJT73--AKJ732', '87643-Q94-9876-6', 'AKQT5-62-Q4-Q854']
 
 
 def run_simulations():

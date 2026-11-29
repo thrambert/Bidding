@@ -50,6 +50,20 @@ class MetaSuit(Enum):
     def same_rank(self, other_suit: MetaSuit) -> bool:
         return self.is_major() == other_suit.is_major()
 
+    def next_suit(self) -> MetaSuit:
+        """Returns suit just higher than self, or club if self is spade or no trump"""
+        next_rank = self.rank + 1 if self.rank < 3 else self.CLUBS.rank
+        return MetaSuit.from_rank(next_rank)
+
+    def game_level(self) -> int:
+        """Returns bid level for game (manche) in self suit"""
+        if self == self.NO_TRUMP:
+            return 3
+        elif self.is_major():
+            return 4
+        else:
+            return 5
+
     def __eq__(self, other) -> bool:
         return self.rank == other.rank
 
@@ -274,9 +288,9 @@ class RichHand:
 
     @cached_property
     def strong_suits(self) -> list[MetaSuit]:
-        """Returns suits which a strength, which means containing ace or king"""
+        """Returns suits with a strength, which means containing ace or king"""
         strong_cards = [Rank.ACE, Rank.KING]
-        return [s for s in MetaSuit.four_suits() if self.suits[s][0] in strong_cards]
+        return [s for s, ranks in self.suits.items() if ranks and ranks[0] in strong_cards]
 
     @cached_property
     def _longest_suits_and_counts(self) -> tuple[MetaSuit, MetaSuit, int, int]:

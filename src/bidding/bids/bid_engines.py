@@ -180,6 +180,10 @@ class RuleAnalyzer:
                 if not getattr(self, f"_{condition_name}_check")(rule):
                     return None
 
+        if rule.id == 2295:
+            for s in MetaSuit.four_suits():
+                print(f"West player: {s.text} has {self.haze.cards_count(4, s)} cards")
+
         raw_bid = rule.raw_bid or self._compute_bid(rule.function_bid, rule.arg_bid)
         bid = Bid(raw_bid)
         if self.record.no_open() or bid.a_special or self.record.last_normal_bid() < bid:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from functools import cached_property
 
 from pydantic import BaseModel, computed_field
@@ -8,6 +9,8 @@ from bidding.bids.bid_senses import BidSense
 from bidding.bids.bids import Bid, Camp
 from bidding.bids.hands import Distribution, MetaSuit
 from bidding.bids.points import PointZone
+
+logger = logging.getLogger(__name__)
 
 
 class Fit(BaseModel):
@@ -39,20 +42,32 @@ class Fit(BaseModel):
     def _cards_gap(self) -> int:
         return abs(self.player_count - self.partner_count)
 
+    def __lt__(self, other: Fit) -> bool:
+        if self.total_cards == other.total_cards:
+            return self.minor() and other.major()
+        return self.total_cards < other.total_cards
+
     @staticmethod
-    def get_best(fits: list[Fit]) -> Fit:
+    def get_best(fits: list[Fit]) -> Fit | None:
         if not fits:
             return None
-        elif len(fits) == 1:
+        if len(fits) == 1:
             return fits[0]
-        fit1, fit2 = fits[0], fits[1]
-        if fit1.suit.is_major() == fit2.suit.is_major():
-            if fit1.total_cards == fit2.total_cards:
-                return fit1 if fit1._cards_gap() <= fit2._cards_gap() else fit2
-            else:
-                return fit1 if fit1.total_cards > fit2.total_cards else fit2
-        else:
-            return fit1 if fit1.suit.is_major() and fit1.total_cards >= 8 else fit2
+        sorted_fits = sorted(fits, reverse=True)
+        return Fit._best_of_2_fits(sorted_fits[0], sorted_fits[1])
+
+    @staticmethod
+    def _best_of_2_fits(fit1: Fit, fit2: Fit) -> Fit:
+        """
+        Args: Fit1 shall have more cards that fit2, or,
+        if equal and fit2 major, fit1 shall not be minor.
+        """
+        fit2_better = (
+            fit1.total_cards == fit2.total_cards
+            and fit1.major() == fit2.major()
+            and fit1._cards_gap() > fit2._cards_gap()
+        ) or (fit1.minor() and fit2.major() and fit2.total_cards >= 8)
+        return fit2 if fit2_better else fit1
 
 
 class HazySuit(BaseModel):
@@ -61,14 +76,16 @@ class HazySuit(BaseModel):
     bidding.
 
     Properties
-    min_nbr:       Minimum number of cards declared by player through bidding.
-    max_nbr:       Maximum number of cards declared.
-    announced:     True if this suit has been naturally announced by player.
-    stop:          True if at least one stop declared by player for this suit.
-    control:       True if a control on the suit has been declared by player.
-    force:         True if a force in the suit has been declared by player.
+    suit:       MetaSuit instance is based on
+    min_nbr:    Minimum number of cards declared by player through bidding.
+    max_nbr:    Maximum number of cards declared.
+    announced:  True if this suit has been naturally announced by player.
+    stop:       True if at least one stop declared by player for this suit.
+    control:    True if a control on the suit has been declared by player.
+    force:      True if a force in the suit has been declared by player.
     """
 
+    suit: MetaSuit
     min_nbr: int = 0
     max_nbr: int = 13
     announced: bool = False
@@ -77,29 +94,37 @@ class HazySuit(BaseModel):
     force: bool = False
 
     def set_length(self, expr: str):
-        is_min, value = self._get_min_max(expr)
-        if is_min:
-            self.min_nbr = max(self.min_nbr, value)
+        """Arg expr: <n, <=n, >=n, >n, or n (means =n)"""
+        min_value, max_value = self._get_length_interval(expr)
+        if max_value < self.min_nbr or min_value > self.max_nbr:
+            logger.warning(
+                "Uncompliant cards nbrs for %s: old spread (%s, %s), new (%s, %s)",
+                self.suit.text,
+                self.min_nbr,
+                self.max_nbr,
+                min_value,
+                max_value,
+            )
+            self.min_nbr = min_value
+            self.max_nbr = max_value
         else:
-            self.max_nbr = min(self.max_nbr, value)
+            self.min_nbr = max(self.min_nbr, min_value)
+            self.max_nbr = min(self.max_nbr, max_value)
 
     def set_bools(self, bools: dict):
         self.stop = self.stop or bools["stop"]
         self.control = self.control or bools["control"]
         self.force = self.force or bools["force"]
 
-    def _get_min_max(self, expr: str) -> tuple[bool, int]:
-        """
-        Returns (is_min, value) where value is inclusive and is_min is True if
-        value is a minimum else it is a maximum. expr: n, <n, <=n, >n or >=n.
-        """
-        if expr[0].isdigit():
-            return int(expr), int(expr)
+    def _get_length_interval(self, expr: str) -> tuple[int, int]:
+        """Arg expr: <n, <=n, >=n, >n, =n, or n (means =n). Returns min and max inclusive values"""
+        if expr[0].isdigit() or expr[0] == "=":
+            return int(expr.lstrip("=")), int(expr.lstrip("="))
         inclusive = expr[1] == "="
         compact_expr = expr.replace("=", "")
         greater_than = compact_expr[0] == ">"
         value = int(compact_expr[1:]) + (0 if inclusive else 2 * greater_than - 1)
-        return greater_than, value
+        return (value, 13) if greater_than else (0, value)
 
 
 class HazyHand:
@@ -118,7 +143,7 @@ class HazyHand:
         self.camp = Camp.from_rank(rank)
         self.points = PointZone()
         self.distribution: Distribution = None
-        self.h_suits = {suit: HazySuit() for suit in MetaSuit.four_suits()}
+        self.h_suits = {suit: HazySuit(suit=suit) for suit in MetaSuit.four_suits()}
 
     def store(self, sense: BidSense, bid: Bid, par_bid: Bid, to_stop: dict):
         """Arg to_stop: dict[SuitsToStop, set[str]]"""
@@ -217,7 +242,7 @@ class Haze:
     def _merged_suits(self, camp: Camp) -> dict[MetaSuit, HazySuit]:
         a, b = camp.value
         a_suits, b_suits = self.hands[a].h_suits, self.hands[b].h_suits
-        merged = {suit: HazySuit() for suit in MetaSuit.four_suits()}
+        merged = {suit: HazySuit(suit=suit) for suit in MetaSuit.four_suits()}
         for s in MetaSuit.four_suits():
             merged[s].min_nbr = a_suits[s].min_nbr + b_suits[s].min_nbr
             merged[s].max_nbr = a_suits[s].max_nbr + b_suits[s].max_nbr
