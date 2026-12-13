@@ -139,6 +139,7 @@ class BidRecord:
         """
         Returns True if requested bids match with recorded bids.
         hist_partial : True if historic bids may not contains first bids.
+        If False, requested bids start from the opening: initial pass are ignored.
         In requested bids, symbolic suits are managed as below :
          - o can replace any bid
          - if M appears several times, it represents same suit each time, and
@@ -149,7 +150,8 @@ class BidRecord:
         """
         if len(self.all) < len(requested_bids):
             return False
-        if not hist_partial and len(self.all) != len(requested_bids):
+        bids_count_since_opening = len(self.all) - self.first_pass_count()
+        if not hist_partial and bids_count_since_opening != len(requested_bids):
             return False
 
         hist_bidding = self.reversed_all()
@@ -183,3 +185,8 @@ class BidRecord:
     @staticmethod
     def next_rank(rank: int) -> int:
         return 1 if rank == 4 else rank + 1
+
+
+    _SEQUENCES = {
+
+    }

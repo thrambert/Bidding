@@ -28,7 +28,7 @@ def _validated_forcing(value: str) -> str:
 
 
 def _validated_family(value: str) -> str:
-    if value and value not in [e.name for e in Family]:
+    if value and not Family.is_prefix_of(value):
         raise MyDataException(f"{value} n'est pas une famille d'enchères répertoriée.")
     return value
 

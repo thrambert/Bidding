@@ -7,20 +7,22 @@ clockwise direction, and stops after 3 passes.
 import logging
 import operator
 import re
+from copy import deepcopy
 
 from bridgebots.deal import PlayerHand
 from bridgebots.deal_enums import Rank
 
+from bidding.bids.auctions import legal_bids
 from bidding.bids.bid_producers import BidProducer
 from bidding.bids.bid_records import BidRecord
 from bidding.bids.bid_rules import BidRule
 from bidding.bids.bid_senses import BidSense
-from bidding.bids.bids import Bid, SuitsToStop
+from bidding.bids.bids import Bid, Camp, SuitsToStop
 from bidding.bids.hands import MetaSuit, RichHand
 from bidding.bids.hazes import Haze
 from bidding.bids.points import PointZone
 from bidding.bids.slams import Slam
-from bidding.bids.steps import Stair
+from bidding.bids.steps import Stair, Step
 from bidding.bids.takeout_double import TakeoutDouble
 from bidding.utils import MyDataException
 
@@ -48,21 +50,23 @@ class BidEngine:
     to class RuleAnalyzer.
 
     Properties
-    hand:          The current player's hand, for who a bid should be decided.
-    relative_vuln: Player relative vulnerability: 0 neutral, 1 favorable, -1 unf.
-    player_rank:   Rank of current player who has to make a bid.
-    record:        All bids made since the game starts.
-    haze:          Information on each player's hand deducted from bidding.
-    producer:      Bid producer when there are no rules, which stores slam sequence.
+    hand:           The current player's hand, for who a bid should be decided.
+    relative_vuln:  Player relative vulnerability: 0 neutral, 1 favorable, -1 unf.
+    player_rank:    Rank of current player who has to make a bid.
+    player_camp:    Camp the player belongs to.
+    record:         All bids made since the game starts.
+    haze:           Information on each player's hand deducted from bidding.
+    producer:       Instantiated once and used through its method when rule shows free next step,
+                    whatever player camp is.
     """
-
     def __init__(self):
         self.hand: RichHand = None
         self.relative_vuln = 0
         self.player_rank = 1
+        self.player_camp = Camp.from_rank(1)
         self.record = BidRecord()
         self.haze = Haze()
-        self.producer: BidProducer = None
+        self.producer = BidProducer()
         self._opp_next_step = ""
         self.stair = Stair()
 
@@ -71,10 +75,7 @@ class BidEngine:
         This function returns bid the player has to make as a BidSense instance
         in which properties may be empty except bid if no sense to provide.
         """
-        self.hand = RichHand(hand)
-        self.relative_vuln = relative_vuln
-        player_lap, self.player_rank = self.record.next_lap_and_rank(False)
-        step = self._get_next_step(10 * player_lap + self.player_rank)
+        step = self._start_turn(hand, relative_vuln)
         sense = self._get_next_bid(step)
 
         if not sense:
@@ -83,6 +84,87 @@ class BidEngine:
         self.record.add_bidding(sense)
         self._store_in_haze(sense)
         return sense
+
+    def provide_legal_bid(self, hand: PlayerHand, relative_vuln: int) -> BidSense:
+        """
+        Same as provide_bid, for a game with a human player, whose bids may lead to
+        situations unknown from rules: on error or illegal bid, robot passes.
+        """
+        step = self._start_turn(hand, relative_vuln)
+        try:
+            sense = self._get_next_bid(step)
+        except Exception:
+            logger.exception("No bid could be computed at step %s: robot passes", step)
+            sense = None
+        if sense and sense.raw_bid not in self._legal_bids():
+            logger.warning("Illegal bid %s at step %s: robot passes", sense.raw_bid, step)
+            sense = None
+        return self._commit(sense or BidSense.passe())
+
+    def interpret_bid(self, hand: PlayerHand, relative_vuln: int, raw_bid: str) -> BidSense:
+        """
+        Records a bid chosen by a human player, with the sense other players give to it:
+        the one of the rule he followed, else of first rule of this step providing this
+        bid whatever the hand is, else a natural bid.
+        """
+        step = self._start_turn(hand, relative_vuln)
+        if raw_bid not in self._legal_bids():
+            raise MyDataException(f"Enchère illégale : {raw_bid}")
+        if step.startswith(Step.FREE.name):
+            sense = self._interpret_free_bid(raw_bid)
+        else:
+            rule = self._get_rule_for(step, raw_bid)
+            self._set_next_steps(rule)
+            sense = self._get_bid_sense(rule) if rule else None
+        return self._commit(sense or BidSense(id=0, raw_bid=raw_bid))
+
+    def _start_turn(self, hand: PlayerHand, relative_vuln: int) -> str:
+        """Sets properties related to the current player, and returns his step name."""
+        self.hand = RichHand(hand)
+        self.relative_vuln = relative_vuln
+        player_lap, self.player_rank = self.record.next_lap_and_rank(False)
+        self.player_camp = Camp.from_rank(self.player_rank)
+        return self._get_next_step(10 * player_lap + self.player_rank)
+
+    def _commit(self, sense: BidSense) -> BidSense:
+        self.record.add_bidding(sense)
+        try:
+            self._store_in_haze(sense)
+        except Exception:
+            logger.exception("Sense %s of bid %s can't be stored", sense.id, sense.raw_bid)
+        return sense
+
+    def _legal_bids(self) -> set[str]:
+        return legal_bids([bidding.raw for bidding in self.record.all])
+
+    def _interpret_free_bid(self, raw_bid: str) -> BidSense | None:
+        """Producer updates its slam and haze when it runs: they are kept only if bids match."""
+        producer, haze = deepcopy((self.producer, self.haze))
+        try:
+            sense = producer.run(self.hand, self.record, haze)
+        except Exception:
+            logger.exception("Producer failed while interpreting bid %s", raw_bid)
+            return None
+        if not sense or sense.raw_bid != raw_bid:
+            return None
+        self.producer, self.haze = producer, haze
+        return sense
+
+    def _get_rule_for(self, step_name: str, raw_bid: str) -> BidRule | None:
+        analyzer = RuleAnalyzer(self.hand, self.relative_vuln, self.record, self.haze)
+        rules = BidRule.get_rules(step_name)
+        for rule in rules:
+            try:
+                satisfied = analyzer.satisfied_bid(rule) == raw_bid
+            except Exception:
+                logger.exception("Rule %s failed while interpreting bid %s", rule.id, raw_bid)
+                continue
+            if satisfied:
+                return rule.model_copy(update={"raw_bid": raw_bid})
+        for rule in rules:
+            if rule.raw_bid == raw_bid and analyzer.public_conditions_satisfied(rule):
+                return rule
+        return None
 
     def _store_in_haze(self, sense: BidSense):
         to_stop = {}
@@ -93,10 +175,8 @@ class BidEngine:
         self.haze.store(sense, self.player_rank, self.record.third_last, to_stop)
 
     def _get_next_bid(self, step: str) -> BidSense:
-        if step == "FREE":
-            if self.producer is None:
-                self.producer = BidProducer(self.haze)
-            return self.producer.make_bid(self.hand, self.record)
+        if step.startswith(Step.FREE.name):
+            return self.producer.run(self.hand, self.record, self.haze)
         else:
             return self._run_step(step)
 
@@ -180,15 +260,19 @@ class RuleAnalyzer:
                 if not getattr(self, f"_{condition_name}_check")(rule):
                     return None
 
-        if rule.id == 2295:
-            for s in MetaSuit.four_suits():
-                print(f"West player: {s.text} has {self.haze.cards_count(4, s)} cards")
-
         raw_bid = rule.raw_bid or self._compute_bid(rule.function_bid, rule.arg_bid)
         bid = Bid(raw_bid)
         if self.record.no_open() or bid.a_special or self.record.last_normal_bid() < bid:
             return raw_bid
         return None
+
+    def public_conditions_satisfied(self, rule: BidRule) -> bool:
+        """Checks only conditions which depend on bids made, and not on player's hand."""
+        return all(
+            getattr(self, f"_{name}_check")(rule)
+            for name in ("first_pass", "hist_bid")
+            if getattr(rule, name)
+        )
 
     def _compute_bid(self, function_bid: str, arg: str) -> str:
         bid_computer = BidComputer(self.hand, self.record, self.haze)
@@ -220,7 +304,7 @@ class RuleAnalyzer:
 
     def _get_player_HLD(self) -> int:
         fit = self.haze.fit(self.hand.cards_count, self.record.second_last.rank)
-        if fit:
+        if fit.length >= 8:
             return self.hand.points_HLD(fit.suit, fit.partner_count)
         else:
             return self.hand.points_HL
@@ -534,18 +618,22 @@ class BidComputer:
     def _best_major(self, level: str) -> str:
         return level + self.hand.best_major_code
 
-    def _strength(self, level: str) -> str | None:
-        camp_suits = self.record.suit_codes(self.record.second_last.camp)
-        for suit in self.hand.strong_suits:
-            if suit.code not in camp_suits:
-                return level + suit.code
-        return None
+    def _eco_long(self, level: str) -> str:
+        return level + self.hand.eco_longest_suit.code
 
-    def _short_suit(self, level: str) -> str | None:
-        for suit, length in self.hand.cards_count.items():
-            if length <= 1:
-                return level + suit.code
-        return None
+    def _strength(self, level: str) -> str:
+        """Get strongest suit ideally not yet named by player camp,
+        and returns bid in this suit at given level."""
+        camp_suits = self.record.suit_codes(self.record.second_last.camp)
+        strong_suits = [s for s in self.hand.strong_suits if s.code not in camp_suits]
+        suits = sorted(MetaSuit.four_suits(), key=lambda s: self.hand.suit_points_H(s))
+        strongest_suit = strong_suits[0] if strong_suits else suits[-1]
+        return level + strongest_suit.code
+
+    def _short_suit(self, level: str) -> str:
+        """Returns bid in the shortest suit at given level; lowest suit wins ties."""
+        suits = sorted(MetaSuit.four_suits(), key=lambda s: self.hand.cards_count[s])
+        return level + suits[0].code
 
     def _best_bi_suit(self, arg: str) -> str:
         """
@@ -587,6 +675,6 @@ class BidComputer:
         if level == "4" and bid_to_exceed < Bid("3P"):
             bid_to_exceed = Bid("3P")
 
-        slam = Slam(partner_bid.camp, fit.suit, fit.total_cards, camp_points, partner_bid)
-        bid_sense = slam.next_bid(self.hand, self.record.second_last, bid_to_exceed, set())
+        slam = Slam(partner_bid.camp, fit, camp_points, set())
+        bid_sense = slam.next_bid(self.hand, self.record.second_last, bid_to_exceed)
         return bid_sense.raw_bid

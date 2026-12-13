@@ -1,13 +1,86 @@
 from __future__ import annotations
 
 from enum import Enum
-from functools import cached_property
 
 from bridgebots import Rank
 
 from bidding.bids.bid_senses import BidSense
-from bidding.bids.bids import Bid, Camp
+from bidding.bids.bids import Bid, Camp, Forcing, SpecialBid
 from bidding.bids.hands import MetaSuit, RichHand
+from bidding.bids.hazes import Fit
+
+
+class Control:
+    """
+    This class is related to a camp. It determines the next control bid to make, and tells
+    whether the camp has all controls or is missing one.
+
+    Properties
+    camp:               Camp of players who are in a control bids sequence.
+    get_all:            True if the camp has all controls.
+    trump_set:          Set containing trump suit code or empty if players are not fitted.
+    declared_ctrls:     Suit codes for which a control has been declared by the camp.
+    done_ctrl_bids:     Control bids made by the camp, in bidding order.
+    first_ctrl_floor:   Max(3C, last normal bid before the first control bid).
+    """
+    def __init__(self, camp: Camp, declared_ctrls: set[str], trump: MetaSuit = None):
+        self.camp = camp
+        self.get_all = False
+        self.trump_set = {trump.code} if trump else set()
+        self.declared_ctrls = set(declared_ctrls)   # make a copy
+        self.done_ctrl_bids: list[Bid] = []
+        self.first_ctrl_floor: Bid | None = None
+
+    def next(self, last_normal_bid: Bid, hand_ctrls: set[str]) -> Bid | None:
+        """
+        Returns next control Bid, or None if player has no more control to declare,
+        which means the camp has all controls or is missing a control.
+        """
+        if self._ctrls_are_missing(hand_ctrls):
+            return None
+
+        known_ctrls = self.declared_ctrls | self.trump_set
+        if hand_ctrls | known_ctrls == set(MetaSuit.four_suit_codes()):
+            self.get_all = True
+            return None
+        else:
+            new_ctrl = self._new_ctrl(last_normal_bid, hand_ctrls - known_ctrls)
+            if new_ctrl and not self.done_ctrl_bids:
+                self.first_ctrl_floor = max(last_normal_bid, Bid("3C"))
+            self._update_ctrls(new_ctrl)
+            return new_ctrl
+
+    def _new_ctrl(self, last_normal_bid: Bid, hand_ctrls_to_declare: set) -> Bid | None:
+        suits_to_declare = sorted([MetaSuit.from_code(c) for c in hand_ctrls_to_declare])
+        previous_bid = last_normal_bid if last_normal_bid > Bid("3C") else Bid("3C")
+        for suit in suits_to_declare:
+            if suit > previous_bid.suit:
+                return Bid(str(previous_bid.level) + suit.code)
+        for suit in suits_to_declare:
+            if suit <= previous_bid.suit:
+                return Bid(str(1 + previous_bid.level) + suit.code)
+        return None
+
+    def _ctrls_are_missing(self, hand_ctrls: set[str]) -> bool:
+        """Returns True if partner skipped a ctrl that the player does not have."""
+        if not self.done_ctrl_bids:
+            return False
+        if len(self.done_ctrl_bids) >= 2:
+            previous_bid = self.done_ctrl_bids[-2]
+        else:
+            previous_bid = self.first_ctrl_floor
+        known_ctrls = hand_ctrls | self.trump_set
+        skipped_bid = previous_bid.first_bid_above()
+        while skipped_bid < self.done_ctrl_bids[-1]:
+            if skipped_bid.suit_code not in known_ctrls:
+                return True
+            skipped_bid = skipped_bid.first_bid_above()
+        return False
+
+    def _update_ctrls(self, bid: Bid):
+        if bid:
+            self.declared_ctrls.add(bid.suit_code)
+            self.done_ctrl_bids.append(bid)
 
 
 class Slam:
@@ -25,16 +98,7 @@ class Slam:
     last_normal_bid:     Last bid made which was not a special one (X, XX, passe).
     ask_for_queen_bid:   The bid made to ask if the partner has trump queen.
     stage:               Stage in blackwood process.
-    _ctrl_bids:          CONTROLS mapped in bids, excluding trump suit.
     """
-
-    CONTROLS = [
-        "3P",
-        "4T",
-        "4K",
-        "4C",
-        "4P",
-    ]
     BLACKWOOD = [
         "5T",
         "5K",
@@ -50,28 +114,37 @@ class Slam:
         QUEEN_R = (4,)  # response
         STOP = 5
 
-    def __init__(self, camp: Camp, trump: MetaSuit, nbr: int, points: int, partner_bid: Bid):
+    def __init__(self, camp: Camp, fit: Fit, pts: int, ctrls: set):
+        """
+        Args
+        camp: camp the player belongs to,
+        fit: camp fit,
+        pts: camp min points count,
+        ctrls: Suit codes that the camp has already declared as control.
+        """
         self.camp = camp
-        self.trump = trump
-        self.trumps_count = nbr
-        self.camp_points = points
+        self.trump = fit.suit
+        self.trumps_count = fit.length
+        self.camp_points = pts
         self.ask_for_queen_bid: Bid = None
-        self.stage = self.Stage.KEYS_ASK if partner_bid.raw == "4SA" else self.Stage.CTRLS
+        self.stage = self.Stage.CTRLS
+        self.control = Control(camp, ctrls, fit.suit)
 
-    @cached_property
-    def _ctrl_bids(self) -> list[Bid]:
-        return [Bid(r) for r in self.CONTROLS if r[1] != self.trump.code]
-
-    def next_bid(
-        self, hand: RichHand, partner_bid: Bid, last_normal_bid: Bid, ctrls: set
-    ) -> BidSense:
-        """Arg ctrls: Suit codes that the camp has already declared as control."""
+    def next_bid(self, hand: RichHand, partner_bid: Bid, last_normal_bid: Bid) -> BidSense:
         self.last_normal_bid = last_normal_bid
+        if partner_bid.raw == "4SA":
+            self.stage = self.Stage.KEYS_ASK
+        elif self.stage in (self.Stage.KEYS_ASK, self.Stage.KEYS_R):
+            # Partner may be a human player, who does not follow blackwood sequence.
+            if partner_bid.raw not in self.BLACKWOOD:
+                return self._conclude_wo_answer(partner_bid)
+            self.stage = self.Stage.KEYS_R
+        if self.stage == self.Stage.CTRLS and (ctrl_sense := self._next_control(hand)):
+            return ctrl_sense
+
         match self.stage:
             case self.Stage.STOP:
                 return BidSense.passe()
-            case self.Stage.CTRLS:
-                return self._next_control(hand, partner_bid, ctrls)
             case self.Stage.KEYS_ASK:
                 return self._blackwood_answer(hand)
             case self.Stage.KEYS_R:
@@ -79,101 +152,113 @@ class Slam:
             case self.Stage.QUEEN_ASK:
                 return self._queen_answer(hand, partner_bid)
             case self.Stage.QUEEN_R:
-                return self._bid_after_queen_answer(hand, partner_bid)
+                return self._bid_after_queen_answer(partner_bid)
 
-    def _next_control(self, hand: RichHand, partner_bid: Bid, ctrls: set) -> BidSense:
-        """Arg ctrls gives suit codes that the camp has declared as control."""
-        hand_ctrls: set[str] = hand.controlled_suit_codes()
-        if ctrls | hand_ctrls | {self.trump.code} == set(MetaSuit.four_suit_codes()):
-            # Camp has all controls
-            if Bid.best_level(self.camp_points) >= 6:
+    def _next_control(self, hand: RichHand) -> BidSense:
+        if self.last_normal_bid.level >= 6:
+            return self._conclude_at_slam_level()
+        ctrl_bid = self.control.next(self.last_normal_bid, hand.controlled_suit_codes())
+        if ctrl_bid:
+            return BidSense(id=0, raw_bid=ctrl_bid.raw, suit_control=True)
+        elif self.control.get_all:
+            if self.last_normal_bid < Bid("4SA"):
                 self.stage = self.Stage.KEYS_ASK
                 return BidSense(id=0, raw_bid="4SA")
-            else:
-                return BidSense(id=0, raw_bid=self._trump_game_raw_bid())
+            # Too late to ask for keys: without them, no grand slam.
+            return self._conclude(min(6, Bid.highest_level(self.camp_points)))
         else:
-            bid = self._new_ctrl(partner_bid, ctrls, hand_ctrls)
-            raw_bid = bid.raw if bid else self._trump_game_raw_bid()
-            return BidSense(id=0, raw_bid=raw_bid, suit_control=True)
-
-    def _new_ctrl(self, partner_bid: Bid, ctrls: set, hand_ctrls: set) -> Bid | None:
-        uncontrolled = self._remaining_controls(ctrls) - hand_ctrls
-        hand_ctrls_not_declared = hand_ctrls - ctrls
-        for bid in self._ctrl_bids:
-            if partner_bid.a_special or bid > partner_bid:
-                # We consider that last normal bid < 3P if partner_bid is special.
-                if bid.suit_code in hand_ctrls_not_declared:
-                    return bid
-            elif bid.suit_code in uncontrolled and bid > self._ctrl_bids[0]:
-                # A control is skipped and missing --> stop to game (manche):
-                return None
+            self.stage = self.Stage.STOP
+            return self._trump_game_retreat()
         return None
+
+    def _conclude_wo_answer(self, partner_bid: Bid) -> BidSense:
+        """Partner chose the contract if he bid no trump, else camp plays its trump."""
+        if partner_bid.is_NT():
+            self.stage = self.Stage.STOP
+            return BidSense.passe()
+        return self._trump_game_retreat()
+
+    def _conclude_at_slam_level(self) -> BidSense:
+        """Searching controls would lead above 7: 6SA is a contract, else bid the slam."""
+        if self.last_normal_bid.is_NT():
+            self.stage = self.Stage.STOP
+            return BidSense.passe()
+        return self._conclude(6)
 
     def _blackwood_answer(self, hand: RichHand) -> BidSense:
         self.stage = self.Stage.KEYS_R
         nbr_keys, has_queen = hand.blackwood_keys(self.trump)
         index = 3 if has_queen and nbr_keys == 2 else nbr_keys % 3
         next_raw_bid = self.BLACKWOOD[index]
+        if not Bid(next_raw_bid) > self.last_normal_bid:
+            return BidSense.passe()  # An opponent bid above 4SA
         return BidSense(id=0, raw_bid=next_raw_bid)
 
     def _blackwood_redemand(self, hand: RichHand, partner_bid: Bid) -> BidSense:
         camp_nbr_keys, camp_has_queen = self._get_camp_keys(hand, partner_bid.raw)
         if camp_nbr_keys <= 3:
-            next_raw_bid = self._trump_game_raw_bid()
+            return self._trump_game_retreat()
         elif camp_nbr_keys == 5 or self.trumps_count >= 9 or camp_has_queen:
-            next_raw_bid = self._slam_bid(Bid.best_level(self.camp_points))
+            # Keys are sufficient: small slam whatever points are. Grand slam requires 5 keys.
+            grand_slam = camp_nbr_keys == 5 and Bid.highest_level(self.camp_points) == 7
+            return self._conclude(7 if grand_slam else 6)
         else:
-            next_raw_bid = self._ask_for_queen_bid(partner_bid)
-        return BidSense(id=0, raw_bid=next_raw_bid)
+            return self._ask_for_queen(partner_bid)
+
+    def _ask_for_queen(self, partner_bid: Bid) -> BidSense:
+        """Asks for trump queen, or doubles if an opponent bid after partner's answer."""
+        if self.last_normal_bid != partner_bid:
+            self.stage = self.Stage.STOP
+            return BidSense(id=0, raw_bid=SpecialBid.X.code, forcing=Forcing.PASS)
+        next_bid = partner_bid.first_bid_above()
+        if next_bid.suit == self.trump:
+            next_bid = next_bid.first_bid_above()
+        if next_bid.suit < self.trump:
+            self.stage = self.Stage.QUEEN_ASK
+            self.ask_for_queen_bid = next_bid
+            return BidSense(id=0, raw_bid=next_bid.raw, artificial=True)
+        else:
+            return self._trump_game_retreat()
 
     def _queen_answer(self, hand: RichHand, partner_bid: Bid) -> BidSense:
         """
         In case player has trump queen, this function returns most economical
-        king suit if any, else little slam.
+        king suit below trump if any, else small slam.
         When player does not have trump queen, this function returns a bid on
         trump at minimum level.
         See SEF page 65.
         """
         self.stage = self.Stage.QUEEN_R
         if hand.has_queen(self.trump):
-            king_suit_code = self._get_most_economical_king_suit_wo_trump(hand)
+            king_suit_code = self._get_king_suit_below_trump(hand)
             answer_suit_code = king_suit_code if king_suit_code else self.trump.code
             next_raw_bid = "6" + answer_suit_code
         else:
             next_raw_bid = partner_bid.first_bid_above_or_pass(self.trump).raw
         return BidSense(id=0, raw_bid=next_raw_bid)
 
-    def _bid_after_queen_answer(self, hand: RichHand, partner_bid: Bid) -> BidSense:
+    def _bid_after_queen_answer(self, partner_bid: Bid) -> BidSense:
+        """Queen is asked with 4 keys only: one is missing, hence no grand slam."""
         self.stage = self.Stage.STOP
-        partner_has_king = partner_bid.level == 6 and partner_bid.suit != self.trump
-        if partner_has_king:
-            ranks = hand.suits[partner_bid.suit]
-            save_a_loss = (
-                len(ranks) >= 2 and \
-                ranks[0] in {Rank.ACE, Rank.QUEEN} and \
-                ranks[1].value[0] <= 10
-            )
-            next_raw_bid = ("7" if save_a_loss else "6") + self.trump.code
-            return BidSense(id=0, raw_bid=next_raw_bid)
-        else:
+        partner_has_a_king = partner_bid.level == 6 and partner_bid.suit != self.trump
+        return self._conclude(6) if partner_has_a_king else BidSense.passe()
+
+    def _trump_game_retreat(self) -> BidSense:
+        """Returns bid for game (manche) or just higher if game bid is exceeded"""
+        return self._conclude(self.trump.game_level())
+
+    def _conclude(self, level: int) -> BidSense:
+        """
+        Ends the sequence with a trump bid at given level. If this level is exceeded,
+        returns pass when last bid is on trump, else lowest trump bid above it if any.
+        """
+        self.stage = self.Stage.STOP
+        bid = Bid(str(level) + self.trump.code)
+        if not bid > self.last_normal_bid:
+            bid = self.last_normal_bid.first_bid_above_or_pass(self.trump)
+        if bid.level > 7:
             return BidSense.passe()
-
-    def _trump_game_raw_bid(self) -> str:
-        """Returns bid for game (manche) or just higher if game has been exceeded"""
-        self.stage = self.Stage.STOP
-        game_bid = Bid.game_bid(self.trump)
-        if game_bid > self.last_normal_bid:
-            return game_bid.raw
-        else:
-            return self.last_normal_bid.first_bid_above_or_pass(self.trump).raw
-
-    def _slam_bid(self, level: int) -> str:
-        self.stage = self.Stage.STOP
-        return str(level) + self.trump.code
-
-    def _remaining_controls(self, ctrls: set[str]) -> set[str]:
-        suits_wo_trump = [s for s in MetaSuit.four_suits() if s != self.trump]
-        return set([s.code for s in suits_wo_trump if s.code not in ctrls])
+        return BidSense(id=0, raw_bid=bid.raw, forcing=Forcing.PASS)
 
     def _get_camp_keys(self, hand: RichHand, partner_raw_bid: str) -> tuple:
         """Returns (camp nbr of keys, True if the camp has trump queen else False)"""
@@ -183,19 +268,10 @@ class Slam:
         partner_keys += 3 if player_keys + partner_keys < 3 else 0
         return (player_keys + partner_keys, player_queen or partner_queen)
 
-    def _ask_for_queen_bid(self, partner_bid: Bid) -> str:
-        next_bid = partner_bid.first_bid_above()
-        if next_bid.suit == self.trump:
-            next_bid = next_bid.first_bid_above()
-        if next_bid.suit < self.trump:
-            self.stage = self.Stage.QUEEN_ASK
-            self.ask_for_queen_bid = next_bid
-            return next_bid.raw
-        else:
-            return self._trump_game_raw_bid()
-
-    def _get_most_economical_king_suit_wo_trump(self, hand: RichHand) -> str:
-        """Returns lowest suit code except trump which has a king, from given hand."""
-        king_suits = hand.get_suits_having(Rank.KING)
-        king_suits_wo_trump = list(filter(lambda s: s != self.trump, king_suits))
-        return king_suits_wo_trump[0].code if king_suits_wo_trump else ""
+    def _get_king_suit_below_trump(self, hand: RichHand) -> str:
+        """
+        Returns lowest suit code having a king, or "" if none. Suits above trump are
+        ignored, as they would prevent from stopping at small slam.
+        """
+        king_suits = [s for s in hand.get_suits_having(Rank.KING) if s < self.trump]
+        return min(king_suits).code if king_suits else ""

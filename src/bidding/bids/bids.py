@@ -98,15 +98,14 @@ class Bid:
             return self.level > bid2.level
 
     def bid_match(self, other_bid: Bid) -> bool:
-        if other_bid.any_bid:
+        if self == other_bid or other_bid.any_bid:
             return True
-        if self.level != other_bid.level:
+        elif other_bid.suit_code in self.SUIT_CODES_BY_GROUP.keys():
+            same_level = (self.level == other_bid.level)
+            suit_is_ok = (self.suit_code in self.SUIT_CODES_BY_GROUP[other_bid.suit_code])
+            return same_level and suit_is_ok
+        else:
             return False
-        if self.suit_code == other_bid.suit_code:
-            return True
-        if other_bid.suit_code in self.SUIT_CODES_BY_GROUP.keys():
-            return self.suit_code in self.SUIT_CODES_BY_GROUP[other_bid.suit_code]
-        return False
 
     def first_bid_above(self, for_suit: MetaSuit = None) -> Bid:
         """Returns first suit bid higher than self, in given suit if filled, else in closest"""
@@ -129,6 +128,12 @@ class Bid:
             raw_bid = self.raw
         return Bid(raw_bid)
 
+    def is_NT(self) -> bool:
+        if self.suit:
+            return self.suit == MetaSuit.NO_TRUMP
+        else:
+            return False
+
     @staticmethod
     def valid_raw_bid(value: str) -> bool:
         bid = Bid(value)
@@ -144,7 +149,7 @@ class Bid:
         return Bid(str(suit.game_level()) + suit.code)
 
     @staticmethod
-    def best_level(points: int) -> int:
+    def highest_level(points: int) -> int:
         """Returns highest level of bid allowed for given points of the camp"""
         if points < 20:
             return 0
@@ -184,6 +189,12 @@ class Family(Enum):
     BICOL_N4 = "Intervention bicolore du N°4"
     RUBEN = "Rubensohl"
 
+    @staticmethod
+    def is_prefix_of(value: str) -> bool:
+        for family in Family:
+            if value.startswith(family.name):
+                return True
+        return False
 
 class SuitsToStop(Enum):
     OPP = "opp"

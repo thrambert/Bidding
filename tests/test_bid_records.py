@@ -28,6 +28,17 @@ class TestComplyWith(unittest.TestCase):
         self.assertTrue(complies(record, "passe 2C", partial=True))
         self.assertFalse(complies(record, "passe 2C", partial=False))
 
+    def test_initial_pass_are_ignored(self):
+        for count in range(4):
+            with self.subTest(initial_pass=count):
+                record = make_record(*["passe"] * count, "1SA", "passe")
+                self.assertTrue(complies(record, "1SA passe"))
+                self.assertFalse(complies(record, "passe"))
+                self.assertFalse(complies(record, "1SA passe 2C"))
+
+    def test_pass_after_opening_are_not_ignored(self):
+        self.assertFalse(complies(make_record("passe", "1C", "passe", "passe"), "1C passe"))
+
     def test_requested_longer_than_history(self):
         self.assertFalse(complies(make_record("1C"), "1C passe", partial=True))
 

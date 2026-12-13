@@ -46,6 +46,7 @@ class Step(Enum):
     OUV_2T = auto()  # séquence du camp de l'ouvreur suite ouverture de 2T
     OUV_2SA = auto()  # séquence du camp de l'ouvreur suite ouverture de 2SA
     FREE = auto()  # utiliser le bid producer et non le fichier des rules
+    FREE_MICHAEL = auto() # utiliser le bid producer pour la sequence MICHAEL
 
     def __eq__(self, other: Step) -> bool:
         if self and other:
@@ -119,7 +120,7 @@ class Stair:
     def set_next_step(self, player_rank: int, step_name: str):
         """Prepare step of the given player for his next bidding."""
         next_step = Step.from_name(step_name)
-        free = next_step == Step.FREE
+        free = step_name.startswith(Step.FREE.name)
         partner_rank = Camp.partner_rank(player_rank)
         self.rule_steps[player_rank] = next_step
-        self.rule_steps[partner_rank] = Step.FREE if free else None
+        self.rule_steps[partner_rank] = next_step if free else None

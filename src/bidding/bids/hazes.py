@@ -9,28 +9,29 @@ from bidding.bids.bid_senses import BidSense
 from bidding.bids.bids import Bid, Camp
 from bidding.bids.hands import Distribution, MetaSuit
 from bidding.bids.points import PointZone
+from bidding.utils import MyDataException
+
 
 logger = logging.getLogger(__name__)
 
 
 class Fit(BaseModel):
     """
-    This class describes a fit in a suit that players of the same camp have
-    identified.
+    This class describes a fit in a suit that players of the same camp have identified.
 
     Properties
-    suit:          Suit for which these players are fitted.
-    player_count   Player's min number of fitted cards
-    partner_count  Partner's min number of fitted cards
+    suit:           Suit for which these players are fitted.
+    player_count:   Player's min number of fitted cards.
+    partner_count:  Partner's min number of fitted cards.
+    length:         min number of fitted cards for the camp.
     """
-
     suit: MetaSuit
     player_count: int = 0
     partner_count: int = 0
 
     @computed_field
     @cached_property
-    def total_cards(self) -> int:
+    def length(self) -> int:
         return self.player_count + self.partner_count
 
     def major(self) -> bool:
@@ -43,31 +44,35 @@ class Fit(BaseModel):
         return abs(self.player_count - self.partner_count)
 
     def __lt__(self, other: Fit) -> bool:
-        if self.total_cards == other.total_cards:
+        if self.length == other.length:
             return self.minor() and other.major()
-        return self.total_cards < other.total_cards
+        return self.length < other.length
+
+    def __str__(self):
+        return f"Fit à {self.suit.text} de ({self.player_count}, {self.partner_count}) = {self.length} cartes)"
 
     @staticmethod
-    def get_best(fits: list[Fit]) -> Fit | None:
+    def get_best(fits: list[Fit]) -> Fit:
+        """Returns best fit from given list"""
         if not fits:
-            return None
+            raise MyDataException("L'argument passé à la méthode Fit.get_best est vide.")
         if len(fits) == 1:
             return fits[0]
-        sorted_fits = sorted(fits, reverse=True)
-        return Fit._best_of_2_fits(sorted_fits[0], sorted_fits[1])
-
-    @staticmethod
-    def _best_of_2_fits(fit1: Fit, fit2: Fit) -> Fit:
-        """
-        Args: Fit1 shall have more cards that fit2, or,
-        if equal and fit2 major, fit1 shall not be minor.
-        """
-        fit2_better = (
-            fit1.total_cards == fit2.total_cards
-            and fit1.major() == fit2.major()
-            and fit1._cards_gap() > fit2._cards_gap()
-        ) or (fit1.minor() and fit2.major() and fit2.total_cards >= 8)
-        return fit2 if fit2_better else fit1
+        fits = sorted(fits, reverse=True)
+        # a) Major 8th is a priority
+        if fits[0].minor() and fits[1].major() and fits[1].length >= 8:
+            return fits[1]
+        # b) First fit is longer
+        if fits[0].length > fits[1].length:
+            return fits[0]
+        # c) Two highest fits have same length: sorting puts a major first
+        if fits[0].major() != fits[1].major():
+            return fits[0]
+        if fits[0].length >= 8:
+            fit_2nd_better = fits[1]._cards_gap() < fits[0]._cards_gap()
+        else:
+            fit_2nd_better = fits[1]._cards_gap() > fits[0]._cards_gap()
+        return fits[1] if fit_2nd_better else fits[0]
 
 
 class HazySuit(BaseModel):
@@ -193,7 +198,7 @@ class Haze:
     This class gather information on each player's hand deducted from bidding.
 
     Properties
-    hands:         dict {rank: HazyHand}
+    hands:          dict {rank: HazyHand}
     """
 
     def __init__(self):
@@ -201,6 +206,10 @@ class Haze:
 
     def cards_count(self, player_rank: int, suit: MetaSuit) -> int:
         return self.hands[player_rank].h_suits[suit].min_nbr
+
+    def cards_distribution(self, player_rank) -> dict:
+        """Returns min number of cards per suit"""
+        return {s: h.min_nbr for s, h in self.hands[player_rank].h_suits}
 
     def store(self, sense: BidSense, rank: int, par_bid: Bid, to_stop: dict):
         """Arg to_stop: dict[SuitsToStop, set[str]"""
@@ -216,15 +225,14 @@ class Haze:
         self.hands[player_rank].h_suits[suit].set_length(f">={player_nbr_min}")
 
     def fit(self, player_cards_count: dict[MetaSuit, int], partner_rank: int) -> Fit:
-        """Returns suit code and nbr of cards in it if fitted else None"""
+        """Returns best fit for a player and his partner, with 7, 8 or more cards."""
         partner_cards_count = self.hands[partner_rank].min_lengths()
-        possible_fits = []
-        for suit in MetaSuit.four_suits():
-            count = [player_cards_count[suit], partner_cards_count[suit]]
-            if sum(count) >= 8:
-                fit = Fit(suit=suit, player_count=count[0], partner_count=count[1])
-                possible_fits.append(fit)
-        return Fit.get_best(possible_fits)
+        fit_candidates = [Fit(suit=s, 
+                              player_count=player_cards_count[s], 
+                              partner_count=partner_cards_count[s]
+                              ) for s in MetaSuit.four_suits()
+        ]
+        return Fit.get_best(fit_candidates)
 
     def declared_controls(self, camp: Camp) -> set[str]:
         h_suits = self._merged_suits(camp)
@@ -232,6 +240,7 @@ class Haze:
         return set(ctrls)
 
     def stop_opp_suits(self, camp: Camp) -> bool:
+        """Returns True if given camp stops all suits naturally announced by opponents camp"""
         camp_h_suits = self._merged_suits(camp)
         opp_camp = camp.other_camp()
         opp_h_suits = self._merged_suits(opp_camp)

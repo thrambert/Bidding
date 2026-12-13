@@ -67,6 +67,9 @@ class MetaSuit(Enum):
     def __eq__(self, other) -> bool:
         return self.rank == other.rank
 
+    def __gt__(self, other) -> bool:
+        return self.rank > other.rank
+
     def __lt__(self, other) -> bool:
         return self.rank < other.rank
 
@@ -285,6 +288,13 @@ class RichHand:
             return MetaSuit.HEARTS.code
         else:
             return MetaSuit.SPADES.code
+
+    @cached_property
+    def eco_longest_suit(self) -> MetaSuit:
+        """Returns longest suit or most economical in case of equality of length"""
+        suit0_is_best = self.count_longest[0] > self.count_longest[1] or \
+            self.longest_suits[0].rank < self.longest_suits[1].rank
+        return self.longest_suits[0 if suit0_is_best else 1]
 
     @cached_property
     def strong_suits(self) -> list[MetaSuit]:

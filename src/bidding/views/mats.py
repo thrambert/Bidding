@@ -27,6 +27,7 @@ class BidChaining:
     deal:             The given deal.
     current_player:   Current player's direction.
     bid_chain:        Biddings made by each player.
+    raw_bids:         All raw bids, in order from the dealer.
     _pass_count:      Number of consecutive pass made in last bids.
     _bid_engine:      Instance of engine class.
     """
@@ -35,6 +36,7 @@ class BidChaining:
         self.deal = deal
         self.current_player: Direction = deal.dealer
         self.bid_chain: dict[Direction, list[BidSense]] = {d: [] for d in Direction}
+        self.raw_bids: list[str] = []
         self._pass_count = 0
         self._bid_engine = BidEngine()
 
@@ -42,7 +44,7 @@ class BidChaining:
         """This function is used for test only. In real life, UI will ask for a bid."""
         self._print_header_to_terminal(debug)
         count = 0
-        while not self._bidding_completed():
+        while not self.completed():
             count += 1
             if count > 30:
                 raise MyDataException("Too many bids for same deal !")
@@ -50,13 +52,31 @@ class BidChaining:
             player_hand = self.deal.hands[self.current_player]
             bid_sense = self._bid_engine.provide_bid(player_hand, self._relative_vuln())
             self._print_bid_to_terminal(debug, bid_sense)
-            self._pass_count = self._pass_count + 1 if bid_sense.raw_bid == PASS else 0
-            self.bid_chain[self.current_player].append(bid_sense)
-            self.current_player = self.current_player.next()
+            self._add_bid(bid_sense)
 
         self._write_satisfied_rule_ids_in_file()
 
-    def _bidding_completed(self) -> bool:
+    def play_robot_bid(self) -> BidSense:
+        """Makes engine bid for the current player, then goes to the next one."""
+        hand = self.deal.hands[self.current_player]
+        bid_sense = self._bid_engine.provide_legal_bid(hand, self._relative_vuln())
+        self._add_bid(bid_sense)
+        return bid_sense
+
+    def play_human_bid(self, raw_bid: str) -> BidSense:
+        """Records bid chosen by the human player, then goes to the next one."""
+        hand = self.deal.hands[self.current_player]
+        bid_sense = self._bid_engine.interpret_bid(hand, self._relative_vuln(), raw_bid)
+        self._add_bid(bid_sense)
+        return bid_sense
+
+    def _add_bid(self, bid_sense: BidSense):
+        self._pass_count = self._pass_count + 1 if bid_sense.raw_bid == PASS else 0
+        self.bid_chain[self.current_player].append(bid_sense)
+        self.raw_bids.append(bid_sense.raw_bid)
+        self.current_player = self.current_player.next()
+
+    def completed(self) -> bool:
         dealer_bids = self.bid_chain[self.deal.dealer]
         if len(dealer_bids) == 1 and dealer_bids[0].raw_bid == PASS:
             return self._pass_count == 4

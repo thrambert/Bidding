@@ -63,6 +63,8 @@ class TestBidMatch(unittest.TestCase):
         self.assertTrue(Bid("1T").bid_match(Bid("1E")))
         self.assertFalse(Bid("1C").bid_match(Bid("2M")))
         self.assertTrue(Bid("passe").bid_match(Bid("o")))
+        for raw, other in [("passe", "X"), ("X", "passe"), ("X", "XX"), ("XX", "X")]:
+            self.assertFalse(Bid(raw).bid_match(Bid(other)))
 
     def test_replace_suit_with(self):
         self.assertEqual(Bid("2M").replace_suit_with("C").raw, "2C")

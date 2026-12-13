@@ -2,6 +2,7 @@ import unittest
 
 from bidding.bids.hands import MetaSuit
 from bidding.bids.hazes import Fit, Haze, HazySuit
+from bidding.utils import MyDataException
 from tests.helpers import make_hand
 
 
@@ -78,8 +79,11 @@ class TestHazySuit(unittest.TestCase):
 class TestHazeFit(unittest.TestCase):
     PLAYER = "432-AK32-Q432-K4"  # P3 C4 K4 T2
 
-    def test_no_fit(self):
-        self.assertIsNone(Haze().fit(make_hand(self.PLAYER).cards_count, 3))
+    def test_always_returns_a_fit(self):
+        # No info on partner: best fit is player's longest suit, major first.
+        self.assertEqual(
+            Haze().fit(make_hand(self.PLAYER).cards_count, 3), fit(MetaSuit.HEARTS, 4, 0)
+        )
 
     def test_equal_fits_prefer_balanced_one(self):
         haze = haze_with_partner(HEARTS=4, SPADES=5)
@@ -98,22 +102,85 @@ class TestHazeFit(unittest.TestCase):
         self.assertEqual(result.suit, MetaSuit.HEARTS)
 
 
-class TestFitGetBest(unittest.TestCase):
-    def test_major_8_preferred_to_minor(self):
-        best = Fit.get_best([fit(MetaSuit.CLUBS, 5, 4), fit(MetaSuit.HEARTS, 4, 4)])
-        self.assertEqual(best.suit, MetaSuit.HEARTS)
-        best = Fit.get_best([fit(MetaSuit.HEARTS, 5, 4), fit(MetaSuit.CLUBS, 4, 4)])
-        self.assertEqual(best.suit, MetaSuit.HEARTS)
+class TestFit(unittest.TestCase):
+    def test_length(self):
+        self.assertEqual(fit(MetaSuit.SPADES, 5, 3).length, 8)
+        self.assertEqual(fit(MetaSuit.SPADES, 5, 3).model_dump()["length"], 8)
 
-    def test_same_group_longest_then_balanced(self):
-        best = Fit.get_best([fit(MetaSuit.HEARTS, 4, 4), fit(MetaSuit.SPADES, 5, 4)])
-        self.assertEqual(best.suit, MetaSuit.SPADES)
-        best = Fit.get_best([fit(MetaSuit.HEARTS, 4, 4), fit(MetaSuit.SPADES, 5, 3)])
-        self.assertEqual(best.suit, MetaSuit.HEARTS)
+    def test_order(self):
+        self.assertLess(fit(MetaSuit.SPADES, 4, 3), fit(MetaSuit.CLUBS, 4, 4))
+        self.assertLess(fit(MetaSuit.CLUBS, 4, 4), fit(MetaSuit.HEARTS, 4, 4))
+        self.assertFalse(fit(MetaSuit.HEARTS, 4, 4) < fit(MetaSuit.SPADES, 5, 3))
+
+
+class TestFitGetBest(unittest.TestCase):
+    def best_suit(self, *fits: Fit) -> MetaSuit:
+        """Checks the result does not depend on fits order."""
+        suits = {Fit.get_best(list(f)).suit for f in (fits, fits[::-1])}
+        self.assertEqual(len(suits), 1, f"order dependent: {suits}")
+        return suits.pop()
 
     def test_empty_and_single(self):
-        self.assertIsNone(Fit.get_best([]))
+        with self.assertRaises(MyDataException):
+            Fit.get_best([])
         self.assertEqual(Fit.get_best([fit(MetaSuit.CLUBS, 4, 4)]).suit, MetaSuit.CLUBS)
+
+    def test_major_8_preferred_to_longer_minor(self):
+        best = self.best_suit(fit(MetaSuit.CLUBS, 5, 4), fit(MetaSuit.HEARTS, 4, 4))
+        self.assertEqual(best, MetaSuit.HEARTS)
+
+    def test_major_7_not_preferred_to_longer_minor(self):
+        best = self.best_suit(fit(MetaSuit.CLUBS, 4, 4), fit(MetaSuit.HEARTS, 4, 3))
+        self.assertEqual(best, MetaSuit.CLUBS)
+
+    def test_longest_fit_in_same_group(self):
+        cases = [
+            (fit(MetaSuit.SPADES, 5, 4), fit(MetaSuit.HEARTS, 4, 4), MetaSuit.SPADES),
+            (fit(MetaSuit.CLUBS, 5, 4), fit(MetaSuit.DIAMONDS, 4, 4), MetaSuit.CLUBS),
+            (fit(MetaSuit.HEARTS, 4, 3), fit(MetaSuit.SPADES, 6, 0), MetaSuit.HEARTS),
+        ]
+        for fit1, fit2, expected in cases:
+            with self.subTest(fit1=fit1, fit2=fit2):
+                self.assertEqual(self.best_suit(fit1, fit2), expected)
+
+    def test_same_length_major_preferred_to_minor(self):
+        cases = [
+            (fit(MetaSuit.CLUBS, 4, 4), fit(MetaSuit.HEARTS, 5, 3)),
+            (fit(MetaSuit.CLUBS, 4, 3), fit(MetaSuit.HEARTS, 5, 2)),
+            (fit(MetaSuit.CLUBS, 5, 2), fit(MetaSuit.HEARTS, 4, 3)),
+        ]
+        for minor_fit, major_fit in cases:
+            with self.subTest(minor_fit=minor_fit, major_fit=major_fit):
+                self.assertEqual(self.best_suit(minor_fit, major_fit), MetaSuit.HEARTS)
+
+    def test_same_length_8_or_more_prefers_balanced_fit(self):
+        cases = [
+            (fit(MetaSuit.HEARTS, 4, 4), fit(MetaSuit.SPADES, 5, 3), MetaSuit.HEARTS),
+            (fit(MetaSuit.HEARTS, 6, 3), fit(MetaSuit.SPADES, 5, 4), MetaSuit.SPADES),
+            (fit(MetaSuit.CLUBS, 4, 4), fit(MetaSuit.DIAMONDS, 6, 2), MetaSuit.CLUBS),
+        ]
+        for fit1, fit2, expected in cases:
+            with self.subTest(fit1=fit1, fit2=fit2):
+                self.assertEqual(self.best_suit(fit1, fit2), expected)
+
+    def test_same_length_under_8_prefers_unbalanced_fit(self):
+        cases = [
+            (fit(MetaSuit.HEARTS, 4, 3), fit(MetaSuit.SPADES, 5, 2), MetaSuit.SPADES),
+            (fit(MetaSuit.CLUBS, 6, 1), fit(MetaSuit.DIAMONDS, 4, 3), MetaSuit.CLUBS),
+        ]
+        for fit1, fit2, expected in cases:
+            with self.subTest(fit1=fit1, fit2=fit2):
+                self.assertEqual(self.best_suit(fit1, fit2), expected)
+
+    def test_four_suits(self):
+        # Spades 9 is best: major and longest, ahead of clubs 9 by group.
+        fits = [
+            fit(MetaSuit.CLUBS, 5, 4),
+            fit(MetaSuit.DIAMONDS, 2, 1),
+            fit(MetaSuit.HEARTS, 4, 4),
+            fit(MetaSuit.SPADES, 6, 3),
+        ]
+        self.assertEqual(self.best_suit(*fits), MetaSuit.SPADES)
 
 
 if __name__ == "__main__":

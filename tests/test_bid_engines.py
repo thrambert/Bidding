@@ -146,6 +146,32 @@ class TestBidComputer(unittest.TestCase):
         computer = BidComputer(make_hand("K32-A432-Q432-J2"), make_record(*OPENED_1C), None)
         self.assertEqual(computer.run("strength", "4"), "4P")
 
+    def test_strength(self):
+        cases = [
+            ("K32-A432-Q432-J2", ("1SA", "passe"), "3C"),  # lowest strong suit
+            ("Q32-Q432-A432-J2", ("1C", "2K"), "3K"),  # opponent suits not excluded
+            ("Q32-Q432-Q432-K2", ("1C", "passe"), "3T"),  # king alone is a strength
+            # No strong suit outside camp: suit with most H points, camp suit included.
+            ("Q32-A432-Q432-J2", ("1C", "passe"), "3C"),
+            # Fallback tie on H points: highest suit wins.
+            ("Q32-Q432-Q432-J2", ("1T", "passe"), "3P"),
+            ("J32-Q432-Q432-J2", ("1T", "passe"), "3C"),
+        ]
+        for spec, bids, expected in cases:
+            computer = BidComputer(make_hand(spec), make_record(*bids), None)
+            self.assertEqual(computer.run("strength", "3"), expected, (spec, bids))
+
+    def test_short_suit(self):
+        # A MetaSuit was returned instead of level + suit code.
+        cases = [
+            ("A5432-K5432-K2-2", "4T"),
+            ("2-K5432-A5432-K2", "4P"),
+            ("65432-A4-K3-Q432", "4K"),  # tie hearts/diamonds: lowest suit wins
+        ]
+        for spec, expected in cases:
+            computer = BidComputer(make_hand(spec), make_record(), None)
+            self.assertEqual(computer.run("short_suit", "4"), expected, spec)
+
 
 if __name__ == "__main__":
     unittest.main()
