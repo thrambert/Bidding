@@ -88,6 +88,7 @@ class BidSense(BaseModel):
     forcing: Annotated[str, Field(default=""), AfterValidator(_validated_forcing)]
     family: Annotated[str, Field(default=""), AfterValidator(_validated_family)]
     convention: str = ""
+    comment: str = ""
     _rule_id = 0
 
     def four_suits_count(self) -> list[str]:

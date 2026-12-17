@@ -5,7 +5,6 @@ from bidding.bids.hands import RichHand
 from bidding.bids.hazes import Fit, Haze
 from bidding.bids.slams import Slam
 
-
 BID_3SA = Bid("3SA")
 BID_6SA = Bid("6SA")
 
@@ -31,6 +30,7 @@ class BidProducer:
     partner_bid:    Last bid made by partner.
     last_normal_bid: Last bid made which was not a special one (X, XX, passe).
     """
+
     def __init__(self):
         self.slam: Slam = None
 
@@ -44,7 +44,7 @@ class BidProducer:
         self.partner_bid = record.second_last
         self.last_normal_bid = record.last_normal_bid()
         return self._make_bid()
-            
+
     def _make_bid(self) -> BidSense:
         forcing = Forcing.from_value(self.record.second_last.sense.forcing)
         if forcing == Forcing.PASS:

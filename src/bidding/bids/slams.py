@@ -9,6 +9,13 @@ from bidding.bids.bids import Bid, Camp, Forcing, SpecialBid
 from bidding.bids.hands import MetaSuit, RichHand
 from bidding.bids.hazes import Fit
 
+_BLACKWOOD_ANSWER = [
+    "5T",
+    "5K",
+    "5C",
+    "5P",
+]
+
 
 class Control:
     """
@@ -23,11 +30,12 @@ class Control:
     done_ctrl_bids:     Control bids made by the camp, in bidding order.
     first_ctrl_floor:   Max(3C, last normal bid before the first control bid).
     """
+
     def __init__(self, camp: Camp, declared_ctrls: set[str], trump: MetaSuit = None):
         self.camp = camp
         self.get_all = False
         self.trump_set = {trump.code} if trump else set()
-        self.declared_ctrls = set(declared_ctrls)   # make a copy
+        self.declared_ctrls = set(declared_ctrls)  # make a copy
         self.done_ctrl_bids: list[Bid] = []
         self.first_ctrl_floor: Bid | None = None
 
@@ -96,15 +104,8 @@ class Slam:
     trumps_count:        Number of trump cards the camp has.
     camp_points:         Min HLD points for camp.
     last_normal_bid:     Last bid made which was not a special one (X, XX, passe).
-    ask_for_queen_bid:   The bid made to ask if the partner has trump queen.
     stage:               Stage in blackwood process.
     """
-    BLACKWOOD = [
-        "5T",
-        "5K",
-        "5C",
-        "5P",
-    ]
 
     class Stage(Enum):
         CTRLS = 0
@@ -126,7 +127,6 @@ class Slam:
         self.trump = fit.suit
         self.trumps_count = fit.length
         self.camp_points = pts
-        self.ask_for_queen_bid: Bid = None
         self.stage = self.Stage.CTRLS
         self.control = Control(camp, ctrls, fit.suit)
 
@@ -136,7 +136,7 @@ class Slam:
             self.stage = self.Stage.KEYS_ASK
         elif self.stage in (self.Stage.KEYS_ASK, self.Stage.KEYS_R):
             # Partner may be a human player, who does not follow blackwood sequence.
-            if partner_bid.raw not in self.BLACKWOOD:
+            if partner_bid.raw not in _BLACKWOOD_ANSWER:
                 return self._conclude_wo_answer(partner_bid)
             self.stage = self.Stage.KEYS_R
         if self.stage == self.Stage.CTRLS and (ctrl_sense := self._next_control(hand)):
@@ -163,7 +163,7 @@ class Slam:
         elif self.control.get_all:
             if self.last_normal_bid < Bid("4SA"):
                 self.stage = self.Stage.KEYS_ASK
-                return BidSense(id=0, raw_bid="4SA")
+                return self._blackwood_sense(Bid("4SA"))
             # Too late to ask for keys: without them, no grand slam.
             return self._conclude(min(6, Bid.highest_level(self.camp_points)))
         else:
@@ -185,14 +185,45 @@ class Slam:
             return BidSense.passe()
         return self._conclude(6)
 
+    def _blackwood_sense(self, bid: Bid) -> BidSense:
+        """Returns bid sense for blackwood or for its answer"""
+        return BidSense(
+            id=0,
+            raw_bid=bid.raw,
+            convention="Blackwood",
+            artificial=True,
+            forcing=Forcing.ONCE,
+        )
+
+    def _queen_quest_sense(self, bid: Bid) -> BidSense:
+        """Returns bid sense asking for trump queen, or answering for it"""
+        if bid.level == 5 and bid.suit != self.trump:  # The queen is asked at level 5, below trump
+            return BidSense(
+                id=0,
+                raw_bid=bid.raw,
+                convention="Blackwood",
+                artificial=True,
+                forcing=Forcing.ONCE,
+                comment="demande au partenaire s'il a la dame d'atout",
+            )
+        elif bid.suit == self.trump:
+            return BidSense(id=0, raw_bid=bid.raw)
+        else:
+            return BidSense(
+                id=0,
+                raw_bid=bid.raw,
+                convention="Blackwood",
+                artificial=True,
+            )
+
     def _blackwood_answer(self, hand: RichHand) -> BidSense:
         self.stage = self.Stage.KEYS_R
         nbr_keys, has_queen = hand.blackwood_keys(self.trump)
         index = 3 if has_queen and nbr_keys == 2 else nbr_keys % 3
-        next_raw_bid = self.BLACKWOOD[index]
-        if not Bid(next_raw_bid) > self.last_normal_bid:
+        bid = Bid(_BLACKWOOD_ANSWER[index])
+        if bid <= self.last_normal_bid:
             return BidSense.passe()  # An opponent bid above 4SA
-        return BidSense(id=0, raw_bid=next_raw_bid)
+        return self._blackwood_sense(bid)
 
     def _blackwood_redemand(self, hand: RichHand, partner_bid: Bid) -> BidSense:
         camp_nbr_keys, camp_has_queen = self._get_camp_keys(hand, partner_bid.raw)
@@ -215,8 +246,7 @@ class Slam:
             next_bid = next_bid.first_bid_above()
         if next_bid.suit < self.trump:
             self.stage = self.Stage.QUEEN_ASK
-            self.ask_for_queen_bid = next_bid
-            return BidSense(id=0, raw_bid=next_bid.raw, artificial=True)
+            return self._queen_quest_sense(next_bid)
         else:
             return self._trump_game_retreat()
 
@@ -232,10 +262,10 @@ class Slam:
         if hand.has_queen(self.trump):
             king_suit_code = self._get_king_suit_below_trump(hand)
             answer_suit_code = king_suit_code if king_suit_code else self.trump.code
-            next_raw_bid = "6" + answer_suit_code
+            bid = Bid("6" + answer_suit_code)
         else:
-            next_raw_bid = partner_bid.first_bid_above_or_pass(self.trump).raw
-        return BidSense(id=0, raw_bid=next_raw_bid)
+            bid = partner_bid.first_bid_above_or_pass(self.trump)
+        return self._queen_quest_sense(bid)
 
     def _bid_after_queen_answer(self, partner_bid: Bid) -> BidSense:
         """Queen is asked with 4 keys only: one is missing, hence no grand slam."""
@@ -263,8 +293,8 @@ class Slam:
     def _get_camp_keys(self, hand: RichHand, partner_raw_bid: str) -> tuple:
         """Returns (camp nbr of keys, True if the camp has trump queen else False)"""
         player_keys, player_queen = hand.blackwood_keys(self.trump)
-        partner_queen = self.BLACKWOOD.index(partner_raw_bid) == 3
-        partner_keys = 2 if partner_queen else self.BLACKWOOD.index(partner_raw_bid)
+        partner_queen = _BLACKWOOD_ANSWER.index(partner_raw_bid) == 3
+        partner_keys = 2 if partner_queen else _BLACKWOOD_ANSWER.index(partner_raw_bid)
         partner_keys += 3 if player_keys + partner_keys < 3 else 0
         return (player_keys + partner_keys, player_queen or partner_queen)
 

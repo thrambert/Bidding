@@ -36,6 +36,14 @@ class TestBidComparisons(unittest.TestCase):
         self.assertEqual(Bid("2C"), Bid("2C"))
         self.assertEqual(len({Bid("2C"), Bid("2C"), Bid("2P")}), 2)
 
+    def test_less_or_greater_or_equal(self):
+        self.assertLessEqual(Bid("5C"), Bid("5C"))
+        self.assertLessEqual(Bid("5C"), Bid("5P"))
+        self.assertFalse(Bid("5P") <= Bid("5C"))
+        self.assertGreaterEqual(Bid("5C"), Bid("5C"))
+        self.assertGreaterEqual(Bid("6T"), Bid("5SA"))
+        self.assertFalse(Bid("5C") >= Bid("5P"))
+
 
 class TestBidsAbove(unittest.TestCase):
     def test_first_bid_above_is_next_colour(self):

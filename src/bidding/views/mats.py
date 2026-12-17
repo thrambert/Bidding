@@ -6,6 +6,8 @@ So far, it only manages bid chaining. Later this module shall be integrated
 in or called by a UI module.
 """
 
+from copy import deepcopy
+
 from bridgebots.deal import Deal
 from bridgebots.deal_enums import Direction
 
@@ -13,7 +15,8 @@ from bidding.bids.bid_engines import BidEngine
 from bidding.bids.bid_histories import BidHistory
 from bidding.bids.bid_senses import BidSense
 from bidding.bids.bids import PASS
-from bidding.bids.hands import RichHand
+from bidding.bids.hands import MetaSuit, RichHand
+from bidding.bids.points import PointZone
 from bidding.utils import MyDataException
 
 
@@ -70,11 +73,53 @@ class BidChaining:
         self._add_bid(bid_sense)
         return bid_sense
 
+    def preview_human_bid(
+        self, raw_bid: str
+    ) -> tuple[BidSense, dict[MetaSuit, tuple[int, int]] | None, PointZone | None]:
+        """
+        Returns sense of given bid of the human player, and the cards distribution and
+        points it shows, as if it were played, without playing it.
+        """
+        engine = deepcopy(self._bid_engine)
+        hand = self.deal.hands[self.current_player]
+        sense = engine.interpret_bid(hand, self._relative_vuln(), raw_bid)
+        rank = self._rank(self.raw_bids + [raw_bid], self.current_player)
+        if rank is None:
+            return sense, None, None
+        return sense, engine.haze.cards_distribution(rank), engine.haze.points(rank)
+
     def _add_bid(self, bid_sense: BidSense):
         self._pass_count = self._pass_count + 1 if bid_sense.raw_bid == PASS else 0
         self.bid_chain[self.current_player].append(bid_sense)
         self.raw_bids.append(bid_sense.raw_bid)
         self.current_player = self.current_player.next()
+
+    def haze_rank(self, direction: Direction) -> int | None:
+        """Returns rank of given player in haze, 1 for the opener, or None before opening."""
+        return self._rank(self.raw_bids, direction)
+
+    def _rank(self, raw_bids: list[str], direction: Direction) -> int | None:
+        """Returns rank of given player after given bids, 1 for the opener, or None."""
+        opening = next((i for i, raw_bid in enumerate(raw_bids) if raw_bid != PASS), None)
+        if opening is None:
+            return None
+        opener = self.deal.dealer.offset(opening)
+        return next(k + 1 for k in range(4) if opener.offset(k) == direction)
+
+    def cards_distribution(self, direction: Direction) -> dict[MetaSuit, tuple[int, int]] | None:
+        """Returns min and max number of cards per suit deduced from bidding, or None."""
+        rank = self.haze_rank(direction)
+        return None if rank is None else self._bid_engine.haze.cards_distribution(rank)
+
+    def points(self, direction: Direction) -> PointZone | None:
+        """Returns zone of points deduced from bidding, or None."""
+        rank = self.haze_rank(direction)
+        return None if rank is None else self._bid_engine.haze.points(rank)
+
+    def last_sense(self, direction: Direction) -> BidSense | None:
+        """Returns sense of the last bid of given player, or None."""
+        senses = self.bid_chain[direction]
+        return senses[-1] if senses else None
 
     def completed(self) -> bool:
         dealer_bids = self.bid_chain[self.deal.dealer]

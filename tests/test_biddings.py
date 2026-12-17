@@ -1,6 +1,6 @@
 import unittest
 
-from bidding.bids.auctions import final_contract, legal_bids
+from bidding.bids.biddings import bidding_completed, final_contract, legal_bids
 from bidding.bids.bids import PASS
 
 
@@ -36,6 +36,20 @@ class TestLegalBids(unittest.TestCase):
 
     def test_nothing_above_7SA(self):
         self.assertEqual(legal_bids(["7SA"]), {PASS, "X"})
+
+
+class TestBiddingCompleted(unittest.TestCase):
+    def test_completed(self):
+        self.assertTrue(bidding_completed([PASS] * 4))
+        self.assertTrue(bidding_completed(["1T", PASS, PASS, PASS]))
+        self.assertTrue(bidding_completed([PASS, "1T", "X", PASS, PASS, PASS]))
+
+    def test_not_completed(self):
+        self.assertFalse(bidding_completed([]))
+        self.assertFalse(bidding_completed([PASS] * 3))
+        self.assertFalse(bidding_completed([PASS, PASS, PASS, "1T"]))
+        self.assertFalse(bidding_completed(["1T", PASS, PASS]))
+        self.assertFalse(bidding_completed(["1T", PASS, PASS, "X", PASS, PASS]))
 
 
 class TestFinalContract(unittest.TestCase):

@@ -185,3 +185,13 @@ class TestFitGetBest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCardsDistribution(unittest.TestCase):
+    def test_ranges_per_suit(self):
+        haze = Haze()
+        haze.hands[2].h_suits[MetaSuit.HEARTS].set_length(">=5")
+        distribution = haze.cards_distribution(2)
+        self.assertEqual(set(distribution), set(MetaSuit.four_suits()))
+        self.assertEqual(distribution[MetaSuit.HEARTS], (5, 13))
+        self.assertEqual(distribution[MetaSuit.SPADES], (0, 13))

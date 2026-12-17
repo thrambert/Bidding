@@ -11,7 +11,6 @@ from bidding.bids.hands import Distribution, MetaSuit
 from bidding.bids.points import PointZone
 from bidding.utils import MyDataException
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -25,6 +24,7 @@ class Fit(BaseModel):
     partner_count:  Partner's min number of fitted cards.
     length:         min number of fitted cards for the camp.
     """
+
     suit: MetaSuit
     player_count: int = 0
     partner_count: int = 0
@@ -49,7 +49,10 @@ class Fit(BaseModel):
         return self.length < other.length
 
     def __str__(self):
-        return f"Fit à {self.suit.text} de ({self.player_count}, {self.partner_count}) = {self.length} cartes)"
+        return (
+            f"Fit à {self.suit.text} de ({self.player_count}, {self.partner_count})"
+            f" = {self.length} cartes"
+        )
 
     @staticmethod
     def get_best(fits: list[Fit]) -> Fit:
@@ -121,6 +124,10 @@ class HazySuit(BaseModel):
         self.control = self.control or bools["control"]
         self.force = self.force or bools["force"]
 
+    def cards_range(self) -> tuple[int, int]:
+        """Returns min and max number of cards"""
+        return (self.min_nbr, self.max_nbr)
+
     def _get_length_interval(self, expr: str) -> tuple[int, int]:
         """Arg expr: <n, <=n, >=n, >n, =n, or n (means =n). Returns min and max inclusive values"""
         if expr[0].isdigit() or expr[0] == "=":
@@ -137,10 +144,11 @@ class HazyHand:
     This class stores information on a player hand deducted from bidding.
 
     Properties
-    rank:          Rank of the player in bidding from 1 to 4. 1 is the opener.
-    camp:          Camp the player belongs to.
-    distribution:  French distrib the hand matches with.
-    h_suits:       Dict of the four hazy suits.
+    rank:           Rank of the player in bidding from 1 to 4. 1 is the opener.
+    camp:           Camp the player belongs to.
+    points:         A point zone for self hand.
+    distribution:   French distrib the hand matches with.
+    h_suits:        Dict of the four hazy suits.
     """
 
     def __init__(self, rank: int):
@@ -205,11 +213,15 @@ class Haze:
         self.hands = {rank: HazyHand(rank) for rank in range(1, 5)}
 
     def cards_count(self, player_rank: int, suit: MetaSuit) -> int:
+        """Returns min number of cards in given player hand for given suit."""
         return self.hands[player_rank].h_suits[suit].min_nbr
 
-    def cards_distribution(self, player_rank) -> dict:
-        """Returns min number of cards per suit"""
-        return {s: h.min_nbr for s, h in self.hands[player_rank].h_suits}
+    def cards_distribution(self, player_rank: int) -> dict[MetaSuit, tuple[int, int]]:
+        """Returns a tuple of min and max number of cards per suit."""
+        return {s: h.cards_range() for s, h in self.hands[player_rank].h_suits.items()}
+
+    def points(self, player_rank: int) -> PointZone:
+        return self.hands[player_rank].points
 
     def store(self, sense: BidSense, rank: int, par_bid: Bid, to_stop: dict):
         """Arg to_stop: dict[SuitsToStop, set[str]"""
@@ -227,10 +239,9 @@ class Haze:
     def fit(self, player_cards_count: dict[MetaSuit, int], partner_rank: int) -> Fit:
         """Returns best fit for a player and his partner, with 7, 8 or more cards."""
         partner_cards_count = self.hands[partner_rank].min_lengths()
-        fit_candidates = [Fit(suit=s, 
-                              player_count=player_cards_count[s], 
-                              partner_count=partner_cards_count[s]
-                              ) for s in MetaSuit.four_suits()
+        fit_candidates = [
+            Fit(suit=s, player_count=player_cards_count[s], partner_count=partner_cards_count[s])
+            for s in MetaSuit.four_suits()
         ]
         return Fit.get_best(fit_candidates)
 

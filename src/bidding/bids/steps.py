@@ -46,7 +46,7 @@ class Step(Enum):
     OUV_2T = auto()  # séquence du camp de l'ouvreur suite ouverture de 2T
     OUV_2SA = auto()  # séquence du camp de l'ouvreur suite ouverture de 2SA
     FREE = auto()  # utiliser le bid producer et non le fichier des rules
-    FREE_MICHAEL = auto() # utiliser le bid producer pour la sequence MICHAEL
+    FREE_MICHAEL = auto()  # utiliser le bid producer pour la sequence MICHAEL
 
     def __eq__(self, other: Step) -> bool:
         if self and other:

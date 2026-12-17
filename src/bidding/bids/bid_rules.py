@@ -30,29 +30,35 @@ def validated_points(value: str) -> str:
         raise MyDataException(f"{value} n'est pas un intervalle de points valide.")
     return value
 
+
 def validated_distrib(value: str) -> str:
     if value and value not in Distribution.all_including_special():
         raise MyDataException(f"{value} n'est pas une distribution valide.")
     return value
+
 
 def validated_suit(value: str) -> str:
     if value and value not in MetaSuit.all_texts() + MetaSuit.all_groups():
         raise MyDataException(f"{value} n'est pas une couleur valide.")
     return value
 
+
 def validated_count(value: str) -> str:
     if value and not _COUNT_RE.fullmatch(value):
         raise MyDataException(f"{value} n'est pas une condition valide sur un nombre.")
     return value
 
+
 # =============================================================================
 #  PRIVATE VALIDATORS
 # =============================================================================
 
+
 def _validated_step(value: str) -> str:
-    if value and not value in [e.name for e in Step]:
+    if value and value not in [e.name for e in Step]:
         raise MyDataException(f"{value} n'est pas une étape valide dans le cycle des enchères.")
     return value
+
 
 def _validated_bicolor(value: str) -> str:
     if value:
@@ -61,12 +67,14 @@ def _validated_bicolor(value: str) -> str:
                 raise MyDataException(f"{value} n'est pas un couple de deux couleurs valides.")
     return value
 
+
 def _validated_hist_bid(value: str) -> str:
     if value:
         for bid_raw in value.split(" "):
             if not Bid.valid_raw_bid(bid_raw) and bid_raw != BidRule.PARTIAL_BID_FLAG:
                 raise MyDataException(f"'{value}' ne correspond pas à une suite d'enchères.")
     return value
+
 
 def _ensure_sense_id(value: str) -> int:
     return 0 if value in ["none", ""] else int(value)

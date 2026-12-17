@@ -157,7 +157,6 @@ class TestBlackwoodAnswer(unittest.TestCase):
                 self.assertEqual(next_raw_bid(slam, spec, "4SA"), expected)
                 self.assertEqual(slam.stage, Slam.Stage.KEYS_R)
 
-
     def test_passes_when_opponent_bids_above_the_answer(self):
         self.assertEqual(next_raw_bid(spade_slam(), "A432-A32-K32-K32", "4SA", "5P"), "passe")
         self.assertEqual(next_raw_bid(spade_slam(), "A432-A32-K32-K32", "4SA", "5T"), "5C")
@@ -205,7 +204,6 @@ class TestBlackwoodRedemand(unittest.TestCase):
 
     def test_4_keys_with_9_trumps_bids_slam(self):
         self.assertEqual(self.redemand("AK32-A32-A32-432", "5T"), ("6P", Slam.Stage.STOP))
-
 
     def test_small_slam_at_least_when_keys_are_sufficient(self):
         # 3 aces + 2 keys of partner, without queen (5C) or with it (5P).
@@ -284,6 +282,47 @@ class TestQueen(unittest.TestCase):
         slam = spade_slam(stage=Slam.Stage.QUEEN_R)
         self.assertEqual(next_raw_bid(slam, "A432-K32-AJ2-K32", "6P"), "passe")
         self.assertEqual(next_raw_bid(slam, "A432-K32-AJ2-K32", "6P"), "passe")  # STOP
+
+
+class TestSlamSenses(unittest.TestCase):
+    def assert_sense(self, sense, raw_bid, convention="", artificial=False, forcing=""):
+        self.assertEqual(sense.raw_bid, raw_bid)
+        self.assertEqual(
+            (sense.convention, sense.artificial, sense.forcing), (convention, artificial, forcing)
+        )
+
+    def next_sense(self, slam: Slam, hand_spec: str, partner_raw_bid: str):
+        partner_bid = Bid(partner_raw_bid)
+        return slam.next_bid(make_hand(hand_spec), partner_bid, partner_bid)
+
+    def test_keys_ask_and_answer_are_blackwood(self):
+        sense = self.next_sense(spade_slam(), "AK32-A32-K32-K32", "3P")
+        self.assert_sense(sense, "4SA", "Blackwood", True, Forcing.ONCE.value)
+        sense = self.next_sense(spade_slam(), "AK32-A32-K32-K32", "4SA")
+        self.assert_sense(sense, "5T", "Blackwood", True, Forcing.ONCE.value)
+
+    def test_queen_ask(self):
+        slam = spade_slam(trumps=8, stage=Slam.Stage.KEYS_R)
+        sense = self.next_sense(slam, "AK32-A32-A32-432", "5T")
+        self.assert_sense(sense, "5K", "Blackwood", True, Forcing.ONCE.value)
+        self.assertEqual(sense.comment, "demande au partenaire s'il a la dame d'atout")
+
+    def test_queen_answers(self):
+        cases = {
+            "Q432-K32-K32-K32": ("6T", "Blackwood", True),  # Queen and king of clubs
+            "Q432-Q32-Q32-Q32": ("6P", "", False),  # Queen without king: natural slam
+            "J432-K32-K32-K32": ("5P", "", False),  # No queen: natural trump bid
+        }
+        for spec, (raw_bid, convention, artificial) in cases.items():
+            with self.subTest(hand=spec):
+                slam = spade_slam(stage=Slam.Stage.QUEEN_ASK)
+                sense = self.next_sense(slam, spec, "5C")
+                self.assert_sense(sense, raw_bid, convention, artificial)
+                self.assertEqual(sense.comment, "")
+
+    def test_conclusion_is_forcing_pass(self):
+        sense = self.next_sense(spade_slam(stage=Slam.Stage.QUEEN_R), "A432-K32-AJ2-K32", "6K")
+        self.assert_sense(sense, "6P", forcing=Forcing.PASS.value)
 
 
 if __name__ == "__main__":

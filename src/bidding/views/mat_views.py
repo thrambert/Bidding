@@ -7,15 +7,16 @@ from PyQt6.QtGui import QColor, QPainter, QPen, QRadialGradient
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsObject, QGraphicsScene, QGraphicsView
 
 from bidding.bids.bids import Bid
-from bidding.views.bid_items import BiddingBoxItem, BidRowItem, draw_text
+from bidding.bids.hands import MetaSuit
+from bidding.views.bid_items import (
+    DIRECTION_NAMES,
+    BiddingBoxItem,
+    BiddingHistoryItem,
+    BidMeaningPopupItem,
+    BidRowItem,
+    draw_text,
+)
 from bidding.views.card_items import HandFanItem
-
-DIRECTION_NAMES = {
-    Direction.NORTH: "Nord",
-    Direction.EAST: "Est",
-    Direction.SOUTH: "Sud",
-    Direction.WEST: "Ouest",
-}
 
 
 class SeatItem(QGraphicsObject):
@@ -67,45 +68,69 @@ class SeatItem(QGraphicsObject):
 class MatScene(QGraphicsScene):
     """
     The mat: bids are laid in front of each player, the bidding box is in the center, and
-    the hand of the human player is at the bottom.
+    the hand of the human player is at the bottom. The bidding history is on the right.
 
-    Signal
+    A bid clicked on once in the bidding box is described by a popup below it, once its
+    meaning is given by show_bid_meaning. Clicked on again, or announced, it is chosen.
+
+    Signals
+    bid_selected:   Emitted with the Bid of the bidding box the human player clicked on once.
     bid_chosen:     Emitted with the Bid chosen by the human player.
     """
 
+    bid_selected = pyqtSignal(object)
     bid_chosen = pyqtSignal(object)
+    POPUP_GAP = 4  # Between the selected button and the popup
 
-    WIDTH, HEIGHT = 1200, 860
+    MAT_WIDTH, HEIGHT = 860, 860
+    WIDTH = MAT_WIDTH + BiddingHistoryItem.WIDTH
     HUMAN = Direction.SOUTH
     _SEATS = {
-        Direction.NORTH: QPointF(600, 18),
-        Direction.EAST: QPointF(1015, 235),
-        Direction.SOUTH: QPointF(600, 552),
-        Direction.WEST: QPointF(185, 235),
+        Direction.NORTH: QPointF(430, 18),
+        Direction.EAST: QPointF(745, 235),
+        Direction.SOUTH: QPointF(430, 552),
+        Direction.WEST: QPointF(115, 235),
     }
     _ROWS = {
-        Direction.NORTH: QPointF(600, 58),
-        Direction.EAST: QPointF(1015, 275),
-        Direction.SOUTH: QPointF(600, 460),
-        Direction.WEST: QPointF(185, 275),
+        Direction.NORTH: QPointF(430, 58),
+        Direction.EAST: QPointF(745, 275),
+        Direction.SOUTH: QPointF(430, 460),
+        Direction.WEST: QPointF(115, 275),
     }
-    _BOX_TOP = 170
+    _SIDE_ROW_HEIGHT = 320  # East and West bids are laid from top to bottom
+    _BOX_TOP = 149
     _FAN_TOP = 620
 
     def __init__(self, parent=None):
         super().__init__(0, 0, self.WIDTH, self.HEIGHT, parent)
         self.seats = {d: SeatItem(d) for d in Direction}
-        self.bid_rows = {d: BidRowItem() for d in Direction}
+        self.bid_rows = {
+            d: BidRowItem(self._SIDE_ROW_HEIGHT, vertical=True)
+            if d in (Direction.EAST, Direction.WEST)
+            else BidRowItem()
+            for d in Direction
+        }
         for direction in Direction:
             self.seats[direction].setPos(self._SEATS[direction])
             self.bid_rows[direction].setPos(self._ROWS[direction])
             self.addItem(self.seats[direction])
             self.addItem(self.bid_rows[direction])
+            self.bid_rows[direction].last_bid_clicked.connect(
+                lambda d=direction: self.history.select_player(d)
+            )
 
         self.bidding_box = BiddingBoxItem()
-        self.bidding_box.setPos((self.WIDTH - BiddingBoxItem.WIDTH) / 2, self._BOX_TOP)
-        self.bidding_box.bid_chosen.connect(self.bid_chosen)
+        self.bidding_box.setPos((self.MAT_WIDTH - BiddingBoxItem.WIDTH) / 2, self._BOX_TOP)
+        self.bidding_box.bid_selected.connect(self.bid_selected)
+        self.bidding_box.bid_chosen.connect(self._choose_bid)
         self.addItem(self.bidding_box)
+        self.popup = BidMeaningPopupItem()
+        self.popup.announced.connect(self._choose_bid)
+        self.popup.closed.connect(self.close_popup)
+        self.addItem(self.popup)
+        self.history = BiddingHistoryItem(self.HEIGHT)
+        self.history.setPos(self.MAT_WIDTH, 0)
+        self.addItem(self.history)
         self.fan: HandFanItem | None = None
         self._message = ""
 
@@ -116,15 +141,18 @@ class MatScene(QGraphicsScene):
             self.seats[direction].set_status(
                 deal.is_vulnerable(direction), direction == deal.dealer
             )
+        self.history.set_dealer(deal.dealer)
+        self.history.set_vulnerable({d for d in Direction if deal.is_vulnerable(d)})
         if self.fan:
             self.removeItem(self.fan)
         self.fan = HandFanItem(deal.hands[self.HUMAN])
-        self.fan.setPos(self.WIDTH / 2, self._FAN_TOP)
+        self.fan.setPos(self.MAT_WIDTH / 2, self._FAN_TOP)
         self.addItem(self.fan)
         self._set_message("")
 
     def add_bid(self, direction: Direction, bid: Bid, animated: bool = True):
         self.bid_rows[direction].add_bid(bid, animated)
+        self.history.add_bid(bid)
 
     def set_current_player(self, direction: Direction | None):
         for seat_direction, seat in self.seats.items():
@@ -134,7 +162,29 @@ class MatScene(QGraphicsScene):
         self.bidding_box.set_legal_bids(legal_raw_bids)
 
     def block_human_bid(self):
+        self.close_popup()
         self.bidding_box.set_legal_bids(set())
+
+    def show_bid_meaning(
+        self, bid: Bid, suit_sentences: dict[MetaSuit, str], points_text: str, sense_text: str
+    ):
+        """Shows meaning of given bid in a popup below its button, inside the mat."""
+        self.popup.set_meaning(bid, suit_sentences, points_text, sense_text)
+        button = self.bidding_box.buttons[bid.raw].sceneBoundingRect()
+        width = self.popup.boundingRect().width()
+        margin = self.POPUP_GAP
+        left = min(max(button.center().x() - width / 2, margin), self.MAT_WIDTH - width - margin)
+        self.popup.setPos(left, button.bottom() + self.POPUP_GAP)
+        self.popup.setVisible(True)
+
+    def close_popup(self):
+        """Hides the popup and unselects the bid of the bidding box."""
+        self.popup.setVisible(False)
+        self.bidding_box.select(None)
+
+    def _choose_bid(self, bid: Bid):
+        self.close_popup()
+        self.bid_chosen.emit(bid)
 
     def show_result(self, text: str):
         """Replaces the bidding box by given text."""
@@ -143,10 +193,16 @@ class MatScene(QGraphicsScene):
         self._set_message(text)
 
     def drawBackground(self, painter: QPainter, rect: QRectF):
-        gradient = QRadialGradient(QPointF(self.WIDTH / 2, self.HEIGHT * 0.4), 800)
+        gradient = QRadialGradient(QPointF(self.MAT_WIDTH / 2, self.HEIGHT * 0.4), 800)
         gradient.setColorAt(0, QColor("#2f8a5b"))
         gradient.setColorAt(1, QColor("#14492f"))
         painter.fillRect(rect, gradient)
+        # Margins left by the view around the scene must be black beside the history.
+        right = max(rect.right(), self.MAT_WIDTH)
+        painter.fillRect(
+            QRectF(QPointF(self.MAT_WIDTH, rect.top()), QPointF(right, rect.bottom())),
+            QColor("black"),
+        )
 
     def drawForeground(self, painter: QPainter, rect: QRectF):
         if self._message:
@@ -170,7 +226,7 @@ class MatView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFrameShape(QGraphicsView.Shape.NoFrame)
-        self.setMinimumSize(720, 516)
+        self.setMinimumSize(732, 516)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

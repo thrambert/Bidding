@@ -97,12 +97,18 @@ class Bid:
         else:
             return self.level > bid2.level
 
+    def __le__(self, bid2) -> bool:
+        return not self > bid2
+
+    def __ge__(self, bid2) -> bool:
+        return not self < bid2
+
     def bid_match(self, other_bid: Bid) -> bool:
         if self == other_bid or other_bid.any_bid:
             return True
         elif other_bid.suit_code in self.SUIT_CODES_BY_GROUP.keys():
-            same_level = (self.level == other_bid.level)
-            suit_is_ok = (self.suit_code in self.SUIT_CODES_BY_GROUP[other_bid.suit_code])
+            same_level = self.level == other_bid.level
+            suit_is_ok = self.suit_code in self.SUIT_CODES_BY_GROUP[other_bid.suit_code]
             return same_level and suit_is_ok
         else:
             return False
@@ -187,6 +193,7 @@ class Forcing(Enum):
 class Family(Enum):
     MICHAEL = "Michael's cuebid précisé"
     BICOL_N4 = "Intervention bicolore du N°4"
+    DRURY = "Drury"
     RUBEN = "Rubensohl"
 
     @staticmethod
@@ -195,6 +202,7 @@ class Family(Enum):
             if value.startswith(family.name):
                 return True
         return False
+
 
 class SuitsToStop(Enum):
     OPP = "opp"

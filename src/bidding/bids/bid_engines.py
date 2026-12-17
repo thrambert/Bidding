@@ -12,11 +12,11 @@ from copy import deepcopy
 from bridgebots.deal import PlayerHand
 from bridgebots.deal_enums import Rank
 
-from bidding.bids.auctions import legal_bids
 from bidding.bids.bid_producers import BidProducer
 from bidding.bids.bid_records import BidRecord
 from bidding.bids.bid_rules import BidRule
 from bidding.bids.bid_senses import BidSense
+from bidding.bids.biddings import legal_bids
 from bidding.bids.bids import Bid, Camp, SuitsToStop
 from bidding.bids.hands import MetaSuit, RichHand
 from bidding.bids.hazes import Haze
@@ -59,6 +59,7 @@ class BidEngine:
     producer:       Instantiated once and used through its method when rule shows free next step,
                     whatever player camp is.
     """
+
     def __init__(self):
         self.hand: RichHand = None
         self.relative_vuln = 0
@@ -104,8 +105,8 @@ class BidEngine:
     def interpret_bid(self, hand: PlayerHand, relative_vuln: int, raw_bid: str) -> BidSense:
         """
         Records a bid chosen by a human player, with the sense other players give to it:
-        the one of the rule he followed, else of first rule of this step providing this
-        bid whatever the hand is, else a natural bid.
+        the one of the rule he followed, else of first rule of this step which may give
+        this bid whatever the hand is, else a natural bid.
         """
         step = self._start_turn(hand, relative_vuln)
         if raw_bid not in self._legal_bids():
@@ -162,8 +163,8 @@ class BidEngine:
             if satisfied:
                 return rule.model_copy(update={"raw_bid": raw_bid})
         for rule in rules:
-            if rule.raw_bid == raw_bid and analyzer.public_conditions_satisfied(rule):
-                return rule
+            if analyzer.public_conditions_satisfied(rule) and analyzer.may_give(rule, raw_bid):
+                return rule.model_copy(update={"raw_bid": raw_bid})
         return None
 
     def _store_in_haze(self, sense: BidSense):
@@ -273,6 +274,46 @@ class RuleAnalyzer:
             for name in ("first_pass", "hist_bid")
             if getattr(rule, name)
         )
+
+    def may_give(self, rule: BidRule, raw_bid: str) -> bool:
+        """
+        Returns True if rule gives raw_bid for some hand: its raw_bid is raw_bid, or its
+        function_bid may compute raw_bid. Only bids made and suit conditions of rule
+        which concern computed suit are considered, not the hand.
+        """
+        if rule.raw_bid or not rule.function_bid:
+            return rule.raw_bid == raw_bid
+        bid, arg = Bid(raw_bid), rule.arg_bid
+        if rule.function_bid in ("support", "cuebid"):
+            try:
+                return self._compute_bid(rule.function_bid, arg) == raw_bid
+            except Exception:
+                return False
+        if not bid.a_color:
+            return False
+        level_ok = arg[:1].isdigit() and bid.level == int(arg[0])
+        match rule.function_bid:
+            case "long_suit":
+                suit_text = rule.suit1 if arg[-1] == "1" else rule.suit2
+                bicolor = [MetaSuit.from_text(t) for t in rule.bicolor.split(",") if t]
+                return (
+                    level_ok
+                    and (not suit_text or suit_text in bid.suit.any_texts())
+                    and (not bicolor or bid.suit in bicolor)
+                )
+            case "best_major":
+                return level_ok and bid.suit.is_major()
+            case "best_minor":
+                return level_ok and bid.suit.is_minor()
+            case "best_bi_suit":
+                level2 = arg[2] if arg[2].isdigit() else arg[0]
+                return raw_bid in (arg[0] + arg[1], level2 + arg[-1])
+            case "eco_long" | "strength" | "short_suit":
+                return level_ok
+            case "unnamed_longest":
+                last = self.record.last
+                return not last or bid.suit_code not in self.record.suit_codes(last.camp)
+        return False
 
     def _compute_bid(self, function_bid: str, arg: str) -> str:
         bid_computer = BidComputer(self.hand, self.record, self.haze)
@@ -476,6 +517,10 @@ class RuleAnalyzer:
     def _one_major_ace_check(self) -> bool:
         return self.hand.has_one_major_ace_and_no_minor()
 
+    def _all_controls_check(self, arg: str) -> bool:
+        """Return True if player controls the 4 suits"""
+        return len(self.hand.controlled_suit_codes()) == 4
+
     def _unnamed_3_cards_check(self, arg: str) -> bool:
         """Returns True if player has at least 3 cards in unnamed suits"""
         named = self.record.suit_codes()
@@ -539,10 +584,6 @@ class RuleAnalyzer:
         """Condition on honor points in a suit, arg = "Cn" where C is a suit code."""
         suit = MetaSuit.from_code(arg[0])
         return self.op_match(math_inequality=arg[1:], value=self.hand.suit_points_H(suit))
-
-    def _control_check(self, arg: str) -> bool:
-        suit = MetaSuit.from_code(arg)
-        return self.hand.controls(suit)
 
     def _cards_gap_check(self, arg: str) -> bool:
         """

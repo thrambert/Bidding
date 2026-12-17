@@ -1,4 +1,4 @@
-"""This module contains the laws of auction: legal bids, and final contract."""
+"""This module contains the laws of bidding: legal bids, end of bidding, and final contract."""
 
 from collections.abc import Sequence
 
@@ -28,6 +28,11 @@ def legal_bids(raw_bids: Sequence[str]) -> set[str]:
         elif last_bid != XX:
             legal.add(X)
     return legal
+
+
+def bidding_completed(raw_bids: Sequence[str]) -> bool:
+    """Bidding ends with 3 passes after any bid, or with 4 passes."""
+    return len(raw_bids) >= 4 and _last_pass_count(raw_bids) >= 3
 
 
 def final_contract(raw_bids: Sequence[str]) -> tuple[Bid, str, int] | None:

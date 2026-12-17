@@ -186,7 +186,4 @@ class BidRecord:
     def next_rank(rank: int) -> int:
         return 1 if rank == 4 else rank + 1
 
-
-    _SEQUENCES = {
-
-    }
+    _SEQUENCES = {}
