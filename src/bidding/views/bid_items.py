@@ -756,28 +756,42 @@ class BiddingHistoryItem(QGraphicsObject):
         Texts of CENTERED_BANDS are horizontally centered.
         """
         for band, (rect, text, suit) in enumerate(zip(rects, texts, suits, strict=True), start=2):
-            flags = Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap
-            if band in cls.CENTERED_BANDS:
-                flags |= Qt.AlignmentFlag.AlignHCenter
-            text_rect = rect.adjusted(6, 0, -6, 0)
-            if 2 <= band <= 1 + len(cls.SUIT_BANDS):
-                text_rect.setLeft(text_rect.left() + cls.SUIT_BANDS_INDENT)
-            if suit:
-                symbol, suit_color = _SUIT_STYLES[suit]
-                painter.setFont(_font(cls.BAND_FONT_SIZE + 2))
-                painter.setPen(QColor(suit_color))
-                painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter, symbol)
-                text_rect.setLeft(text_rect.left() + 18)
-            painter.setFont(_font(cls.BAND_FONT_SIZE, bold=False))
-            painter.setPen(QColor(color))
-            painter.drawText(text_rect, flags, text)
+            indent = cls.SUIT_BANDS_INDENT if 2 <= band <= 1 + len(cls.SUIT_BANDS) else 0
+            centered = band in cls.CENTERED_BANDS
+            cls.paint_band_text(painter, rect, text, suit, color, centered, indent)
 
     @classmethod
-    def _last_band_height(cls, text: str) -> float:
+    def paint_band_text(
+        cls,
+        painter: QPainter,
+        rect: QRectF,
+        text: str,
+        suit: MetaSuit | None,
+        color: str,
+        centered: bool = False,
+        indent: float = 0,
+    ):
+        """Paints text of a band, preceded by the symbol of its suit, if any."""
+        flags = Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap
+        if centered:
+            flags |= Qt.AlignmentFlag.AlignHCenter
+        text_rect = rect.adjusted(6 + indent, 0, -6, 0)
+        if suit:
+            symbol, suit_color = _SUIT_STYLES[suit]
+            painter.setFont(_font(cls.BAND_FONT_SIZE + 2))
+            painter.setPen(QColor(suit_color))
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter, symbol)
+            text_rect.setLeft(text_rect.left() + 18)
+        painter.setFont(_font(cls.BAND_FONT_SIZE, bold=False))
+        painter.setPen(QColor(color))
+        painter.drawText(text_rect, flags, text)
+
+    @classmethod
+    def _last_band_height(cls, text: str, band_width: float | None = None) -> float:
         if not text:
             return cls.BAND_HEIGHT
         metrics = QFontMetrics(_font(cls.BAND_FONT_SIZE, bold=False))
-        width = int(cls._band_width() - 12)
+        width = int((band_width or cls._band_width()) - 12)
         bounds = metrics.boundingRect(0, 0, width, 10_000, Qt.TextFlag.TextWordWrap, text)
         return max(cls.BAND_HEIGHT, bounds.height() + 8)
 
@@ -817,7 +831,8 @@ class BiddingHistoryItem(QGraphicsObject):
 class BidMeaningPopupItem(QGraphicsObject):
     """
     Popup describing the meaning of a bid of the bidding box, as the bands of the history
-    do: a title band "Signification <bid card> :", then suit lengths, points and sense.
+    do: a title band "<bid card> Signification :", then suit lengths, points and sense.
+    To save height, lengths are on 2 rows: spades and hearts, then diamonds and clubs.
     At the bottom, a button announces the bid. A cross at the top right closes the popup.
     Origin of the item is the top left corner.
 
@@ -829,11 +844,14 @@ class BidMeaningPopupItem(QGraphicsObject):
     announced = pyqtSignal(object)
     closed = pyqtSignal()
 
-    TITLE, TITLE_END = "Signification ", " :"
+    TITLE = " Signification :"  # After the bid card
     ANNOUNCE_TEXT = "Annoncer "
     FOOTER_HEIGHT, BUTTON_HEIGHT, BUTTON_PADDING = 48, 32, 14
     CLOSE_SIZE, CLOSE_MARGIN = 12, 10
     _H = BiddingHistoryItem
+    WIDTH = _H._band_width() * 1.5  # Wide enough for 2 suit lengths on a row
+    SUIT_INDENT = 8  # Added to the left margin of suit lengths
+    BAND_COLORS = (_H.DARK_BAND_COLOR, "black", _H.DARK_BAND_COLOR, _H.DARK_BAND_COLOR)
     TEXT_COLOR = _H.BAND_TEXT_COLOR  # As the bands of the history
     ANNOUNCE_COLOR = _SPECIAL_STYLES[PASS][1]  # As the pass card
     HIGHLIGHT_TEXT_COLOR = "white"  # Of the title and of the announce button
@@ -860,10 +878,27 @@ class BidMeaningPopupItem(QGraphicsObject):
         self.update()
 
     def band_rects(self) -> list[QRectF]:
-        """Rects of the 7 bands, then of the footer containing the announce button."""
-        rects = self._H.description_rects(0, 0, self.texts[-1])
-        bottom = rects[-1].bottom() + self._H.BAND_GAP
-        return rects + [QRectF(0, bottom, self._H._band_width(), self.FOOTER_HEIGHT)]
+        """
+        Rects of the bands: title, 2 rows of suit lengths, points, sense,
+        then the footer containing the announce button.
+        """
+        h = self._H
+        heights = [h.FIRST_BAND_HEIGHT, h.BAND_HEIGHT, h.BAND_HEIGHT, h.BAND_HEIGHT]
+        heights += [h._last_band_height(self.texts[-1], self.WIDTH), self.FOOTER_HEIGHT]
+        rects, top = [], 0.0
+        for height in heights:
+            rects.append(QRectF(0, top, self.WIDTH, height))
+            top += height + h.BAND_GAP
+        return rects
+
+    def suit_rects(self) -> list[QRectF]:
+        """Rects of the suit lengths, in the order of SUIT_BANDS: 2 per row."""
+        rects = []
+        for row in self.band_rects()[1:3]:
+            half = row.width() / 2
+            rects += [QRectF(row.left(), row.top(), half, row.height())]
+            rects += [QRectF(row.left() + half, row.top(), half, row.height())]
+        return rects
 
     def boundingRect(self) -> QRectF:
         rects = self.band_rects()
@@ -892,13 +927,18 @@ class BidMeaningPopupItem(QGraphicsObject):
         if not self.bid:
             return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        h = self._H
         rects = self.band_rects()
-        colors = [self._H.COLUMN_COLOR] + [self._H.band_color(band) for band in range(2, 8)]
-        self._H.paint_band_backgrounds(painter, rects, colors + [self._H.COLUMN_COLOR])
-        self._H.paint_card_line(
-            painter, rects[0], self.TITLE, self.bid, self.TITLE_END, self.HIGHLIGHT_TEXT_COLOR
-        )
-        self._H.paint_band_texts(painter, rects[1:-1], self.texts, self.suits, self.TEXT_COLOR)
+        colors = [h.COLUMN_COLOR, *self.BAND_COLORS, h.COLUMN_COLOR]
+        h.paint_band_backgrounds(painter, rects, colors)
+        h.paint_card_line(painter, rects[0], "", self.bid, self.TITLE, self.HIGHLIGHT_TEXT_COLOR)
+        suit_count = len(h.SUIT_BANDS)
+        for rect, text, suit in zip(
+            self.suit_rects(), self.texts[:suit_count], self.suits[:suit_count], strict=True
+        ):
+            h.paint_band_text(painter, rect, text, suit, self.TEXT_COLOR, indent=self.SUIT_INDENT)
+        for rect, text in zip(rects[3:5], self.texts[suit_count:], strict=True):
+            h.paint_band_text(painter, rect, text, None, self.TEXT_COLOR, centered=True)
         painter.setPen(QPen(QColor(self.TEXT_COLOR), 2, cap=Qt.PenCapStyle.RoundCap))
         cross = self.close_rect()
         painter.drawLine(cross.topLeft(), cross.bottomRight())

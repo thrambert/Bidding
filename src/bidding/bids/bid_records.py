@@ -44,6 +44,13 @@ class BidRecord:
     def __init__(self):
         self.all: list[Bidding] = []
 
+    def __str__(self):
+        """used to define what to print for an instance"""
+        text = ""
+        for bid in self.all:
+            text = text + bid.raw + " "
+        return text
+
     @property
     def count(self) -> int:
         return len(self.all)
@@ -91,6 +98,13 @@ class BidRecord:
         for bid in self.reversed_all():
             if bid.is_natural_suit() and bid.camp == camp:
                 return bid.suit_code
+        return None
+
+    def last_with_suit(self, camp: Camp) -> Bid | None:
+        """Returns opponent's last suit, usefull to cuebid"""
+        for bid in self.reversed_all():
+            if bid.a_color and bid.camp == camp:
+                return bid
         return None
 
     def first_pass_count(self) -> int:

@@ -517,7 +517,7 @@ class RuleAnalyzer:
     def _one_major_ace_check(self) -> bool:
         return self.hand.has_one_major_ace_and_no_minor()
 
-    def _all_controls_check(self, arg: str) -> bool:
+    def _all_controls_check(self) -> bool:
         """Return True if player controls the 4 suits"""
         return len(self.hand.controlled_suit_codes()) == 4
 
@@ -651,7 +651,7 @@ class BidComputer:
 
     def _cuebid(self, level_str: str) -> str:
         opp_camp = self.record.last.camp
-        return level_str + self.record.last_suit_code(opp_camp)
+        return level_str + self.record.last_with_suit(opp_camp).suit_code
 
     def _best_minor(self, level: str) -> str:
         return level + self.hand.best_minor_code

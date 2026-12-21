@@ -191,8 +191,10 @@ class Forcing(Enum):
 
 
 class Family(Enum):
+    BICOL_OPEN = "Bicolore de l'ouvreur"
+    BICOL_INTERV = "Bicolore naturel du camp de l'intervention"
     MICHAEL = "Michael's cuebid précisé"
-    BICOL_N4 = "Intervention bicolore du N°4"
+    BICOL_N4 = "Intervention bicolore du N°4 par cuebid"
     DRURY = "Drury"
     RUBEN = "Rubensohl"
 

@@ -312,6 +312,17 @@ class TestPlayWindow(QtTestCase):
         self.assertAlmostEqual(popup.center().x(), button.center().x())
         self.assertLessEqual(popup.bottom(), scene.HEIGHT)
 
+    def test_popup_shows_two_suit_lengths_per_row(self):
+        self.window.start_deal(make_deal())
+        self._click("1C")
+        popup = self.window.scene.popup
+        spades, hearts, diamonds, clubs = popup.suit_rects()
+        self.assertEqual(spades.top(), hearts.top())
+        self.assertEqual(diamonds.top(), clubs.top())
+        self.assertEqual(spades.bottom(), diamonds.top())
+        self.assertLess(spades.right(), hearts.left() + 1)
+        self.assertEqual(len(popup.band_rects()), 6)  # Title, 2 suit rows, points, sense, footer
+
     def test_click_on_another_bid_selects_it(self):
         self.window.start_deal(make_deal())
         scene = self.window.scene
