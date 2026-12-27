@@ -1,9 +1,5 @@
 """
-This module represents the play mat with hands of 4 players, bidding boxes,
-announced bids and played tricks.
-
-So far, it only manages bid chaining. Later this module shall be integrated
-in or called by a UI module.
+This module manages sequence of bids made during a game.
 """
 
 from copy import deepcopy
@@ -22,7 +18,7 @@ from bidding.utils import MyDataException
 
 class BidChaining:
     """
-    This class successively considers player's hand to determine which bid make.
+    This class successively considers player's hand to determine which bid to make.
     It starts from the dealer, then go to the next player in a clockwise
     direction, and stops after 3 passes.
 
@@ -46,12 +42,9 @@ class BidChaining:
     def run(self, debug: bool):
         """This function is used for test only. In real life, UI will ask for a bid."""
         self._print_header_to_terminal(debug)
-        count = 0
         while not self.completed():
-            count += 1
-            if count > 30:
+            if len(self.raw_bids) > 30:
                 raise MyDataException("Too many bids for same deal !")
-
             player_hand = self.deal.hands[self.current_player]
             bid_sense = self._bid_engine.provide_bid(player_hand, self._relative_vuln())
             self._print_bid_to_terminal(debug, bid_sense)
@@ -65,6 +58,10 @@ class BidChaining:
         bid_sense = self._bid_engine.provide_legal_bid(hand, self._relative_vuln())
         self._add_bid(bid_sense)
         return bid_sense
+
+    def play_robot_pass(self) -> BidSense:
+        """Makes the current player pass whatever his hand is, then goes to the next one."""
+        return self.play_human_bid(PASS)
 
     def play_human_bid(self, raw_bid: str) -> BidSense:
         """Records bid chosen by the human player, then goes to the next one."""

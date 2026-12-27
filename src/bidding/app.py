@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QApplication
 from bidding.bids.file_loaders import FileLoader
 from bidding.bids.simulations import run_simulations
 from bidding.utils import Asset
-from bidding.views.play_windows import PlayWindow
+from bidding.views.navigators import Navigator
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,6 @@ def start():
         run_simulations()
         return
 
-    window = PlayWindow()
-    window.start_deal()
-    window.show()
+    navigator = Navigator()
+    navigator.show_menu()
     qt_app.exec()

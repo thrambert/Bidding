@@ -9,6 +9,16 @@ from bridgebots.deal import Card, Deal, PlayerHand
 from bridgebots.deal_enums import Direction, Rank, Suit
 
 
+def get_52_cards() -> list[Card]:
+    """Returns a deck of 52 cards in random order"""
+    deck = []
+    for suit in Suit:
+        for rank in Rank:
+            deck.append(Card(suit, rank))
+    shuffle(deck)
+    return deck
+
+
 class Vulnerability(Enum):
     NONE = 1
     NS = 2
@@ -29,8 +39,7 @@ class DealMaker:
 
     def create_random(self) -> Deal:
         """Returns a deal where ranks in hands are sorted from highest card to lowest"""
-        deck = self._get_52_cards()
-        shuffle(deck)
+        deck = get_52_cards()
         hands = {
             direction: PlayerHand.from_cards(deck[13 * i : 13 * (i + 1)])
             for i, direction in enumerate(Direction)
@@ -53,10 +62,3 @@ class DealMaker:
                 cards.extend([Card(suit, rank) for rank in ranks])
             hands[direction] = PlayerHand.from_cards(cards)
         return Deal(self.dealer, self.vuln.ns_vuln(), self.vuln.ew_vuln(), hands)
-
-    def _get_52_cards(self) -> list[Card]:
-        deck = []
-        for suit in Suit:
-            for rank in Rank:
-                deck.append(Card(suit, rank))
-        return deck

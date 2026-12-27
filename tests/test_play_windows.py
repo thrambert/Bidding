@@ -36,7 +36,7 @@ from bidding.views.bid_items import (
 from bidding.views.card_items import HandFanItem
 from bidding.views.card_pixmaps import CardPixmaps
 from bidding.views.mat_views import MatScene
-from bidding.views.mats import BidChaining
+from bidding.bids.sequences import BidChaining
 from bidding.views.play_windows import PlayWindow, create_deal
 
 HANDS = ["KQ32-A54-K432-32", "JT98-KQ2-Q98-KJ4", "A54-JT98-AJT-AQ5", "76-763-765-T9876"]

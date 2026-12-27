@@ -10,7 +10,7 @@ from bridgebots.deal_enums import Direction
 from bidding.bids.bid_histories import BidHistory
 from bidding.bids.bid_rules import BidRule
 from bidding.deals.deal_engines import DealMaker, Vulnerability
-from bidding.views.mats import BidChaining
+from bidding.bids.sequences import BidChaining
 
 # cards by suits spades,...,clubs for test deal:
 TEST_HANDS = []
@@ -27,7 +27,7 @@ def run_simulations():
     if TEST_HANDS:
         simulate_one_deal()
     else:
-        simulate_several_deals(50000)
+        simulate_several_deals(500)
 
 
 def simulate_one_deal():
@@ -44,16 +44,6 @@ def simulate_several_deals(count: int):
         deal = deal_maker.create_random()
         bid_chaining = BidChaining(deal)
         bid_chaining.run(debug=True)
-        if i == 1:
-            print(f"          {i:>4} bid")
-        elif i % 200 == 0:
-            delay = datetime.now() - start_time
-            delay_for_1000 = delay.seconds * 1000 / i
-            print(
-                f"          {i:>4} bids, average time for one bid (millisec): {delay_for_1000:.2f}"
-            )
-        if i == count:
-            print()
 
     write_summary(rules_ids=BidHistory.get_all_rules_ids())
 
@@ -69,6 +59,7 @@ def write_summary(rules_ids: list[int]):
     if BidRule.get_last_id() > previous_id + size:
         intervals.append(f"{str(previous_id + 1)} - {BidRule.get_last_id()}")
 
+    print()
     print(f"--> {len(rules_ids)} satisfied rules: {rules_ids}")
     print()
     print(f"--> {len(intervals)} intervals >= {size} of non applied rules:")

@@ -442,7 +442,8 @@ class BiddingHistoryItem(QGraphicsObject):
     unless it is a pass; the 6 other bands show texts set by set_band_texts, or suit
     lengths set by set_suit_bands (bands 2 to 5), points by set_points_band (band 6),
     and sense of the selected bid by set_sense_band (band 7). The id of this sense,
-    set by set_sense_id, is shown at the bottom of the strip.
+    set by set_sense_id, is shown at the bottom of the strip, below the training theme
+    set by set_theme_text, which remains from a deal to the next one.
     A bid of North clears the bands and selects North.
 
     Signal
@@ -463,9 +464,9 @@ class BiddingHistoryItem(QGraphicsObject):
     VULNERABLE_COLOR, NOT_VULNERABLE_COLOR = "#e5393f", "#3cb371"
     # Rows overlap: a row shows the top of a square bid card, which next row covers.
     COLUMN_WIDTH, GAP, HEADER_HEIGHT, ROW_HEIGHT = 40, 6, 22, 26
-    # About 3 cm and 6 cm on a 1920x1080 screen of 60 cm, at the default window size.
+    # About 3.5 cm and 6 cm on a 1920x1080 screen of 60 cm, at the default window size.
     # Columns are high enough for 8 rows.
-    HEADER_TOP, COLUMN_HEIGHT = 96, 227
+    HEADER_TOP, COLUMN_HEIGHT = 114, 227
     BAND_COUNT, BAND_HEIGHT, BAND_GAP, BAND_FONT_SIZE = 7, 30, 0, 13
     BANDS_TOP_GAP = 8  # Between columns and bands
     DARK_BAND_COLOR, BAND_TEXT_COLOR = "#0B0B0D", "#ababab"
@@ -480,6 +481,8 @@ class BiddingHistoryItem(QGraphicsObject):
     CENTERED_BANDS = (POINTS_BAND, SENSE_BAND)
     SUIT_BANDS_INDENT = 29  # About 0.9 cm, added to the left margin of bands 2 to 5
     SENSE_ID_HEIGHT, SENSE_ID_FONT_SIZE = 30, 11
+    THEME_HEIGHT, THEME_FONT_SIZE, THEME_COLOR = 26, 14, "#ffd54f"
+    THEME_GAP = 140  # About 4 cm, between the theme and the sense id
 
     player_selected = pyqtSignal(object)
 
@@ -489,6 +492,7 @@ class BiddingHistoryItem(QGraphicsObject):
         self._first_column = 0
         self.bids: list[Bid] = []
         self.vulnerable: set[Direction] = set()
+        self.theme_text = ""
         self._clear_bands()
 
     def set_dealer(self, dealer: Direction):
@@ -556,6 +560,15 @@ class BiddingHistoryItem(QGraphicsObject):
 
     def sense_id_rect(self) -> QRectF:
         return QRectF(0, self._height - self.SENSE_ID_HEIGHT, self.WIDTH, self.SENSE_ID_HEIGHT)
+
+    def set_theme_text(self, text: str):
+        """Shows given training theme above the sense id, or nothing if it is empty."""
+        self.theme_text = text
+        self.update()
+
+    def theme_rect(self) -> QRectF:
+        top = self.sense_id_rect().top() - self.THEME_GAP - self.THEME_HEIGHT
+        return QRectF(0, top, self.WIDTH, self.THEME_HEIGHT)
 
     def _clear_bands(self):
         """Selects the default player, without emitting signal, and clears band texts."""
@@ -676,6 +689,9 @@ class BiddingHistoryItem(QGraphicsObject):
         for index, bid in enumerate(self.visible_bids()):
             self._paint_card(painter, index, bid, size)
         self._paint_bands(painter)
+        draw_text(
+            painter, self.theme_rect(), self.theme_text, self.THEME_COLOR, self.THEME_FONT_SIZE
+        )
         if self.sense_id is not None:
             draw_text(
                 painter,

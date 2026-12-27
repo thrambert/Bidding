@@ -4,16 +4,17 @@ import logging
 
 from bridgebots.deal import Deal
 from bridgebots.deal_enums import Direction
-from PyQt6.QtCore import QTimer
-from PyQt6.QtGui import QKeySequence
+from PyQt6.QtCore import QTimer, pyqtSignal
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QMainWindow
 
 from bidding.bids.biddings import final_contract, legal_bids
 from bidding.bids.bids import Bid
+from bidding.bids.coaching import Coaching
 from bidding.deals.deal_engines import DealMaker, Vulnerability
 from bidding.views.bid_items import bid_text, length_sentence, points_sentence, sense_sentence
 from bidding.views.mat_views import DIRECTION_NAMES, MatScene, MatView
-from bidding.views.mats import BidChaining
+from bidding.bids.sequences import BidChaining
 
 logger = logging.getLogger(__name__)
 
@@ -27,40 +28,62 @@ def create_deal(board: int) -> Deal:
 
 class PlayWindow(QMainWindow):
     """
-    Main window. Human player is South, other players are robots.
+    Window of the mat. Human player is South, other players are robots.
 
     Properties
     scene:          The mat.
     chaining:       Bidding of the current deal.
+    coaching:       Theme of the deals and its options, or None if deals are random.
+
+    Signal
+    quit_requested: Emitted when the human player wants to go back to the menu.
     """
+
+    quit_requested = pyqtSignal()
 
     def __init__(self, robot_delay_ms: int = 700):
         super().__init__()
         self._board = 0
         self.chaining: BidChaining | None = None
+        self.coaching: Coaching | None = None
         self.scene = MatScene(self)
         self.scene.bid_chosen.connect(self._play_human_bid)
         self.scene.bid_selected.connect(self._show_bid_meaning)
         self.scene.history.player_selected.connect(self._show_selected_lengths)
+        self.scene.quit_button.clicked.connect(self._quit)
+        self.scene.new_deal_button.clicked.connect(lambda: self.start_deal())
         self.setCentralWidget(MatView(self.scene, self))
         self.resize(round(MatScene.WIDTH), 900)
 
         self._robot_timer = QTimer(self, singleShot=True, interval=robot_delay_ms)
         self._robot_timer.timeout.connect(self._play_robot_bid)
 
-        new_deal = self.addToolBar("Jeu").addAction("Nouvelle donne")
-        new_deal.setShortcut(QKeySequence.StandardKey.New)
-        new_deal.triggered.connect(lambda: self.start_deal())
+        shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.New), self)
+        shortcut.activated.connect(lambda: self.start_deal())
+
+    def start_session(self, coaching: Coaching | None = None):
+        """Starts a first deal of given coaching, or a random one. Next deals will be alike."""
+        self._board = 0
+        self.coaching = coaching
+        self.scene.history.set_theme_text(coaching.theme.text if coaching else "")
+        self.start_deal()
 
     def start_deal(self, deal: Deal | None = None):
-        """Starts bidding on given deal, or on a random one."""
+        """Starts bidding on given deal, or on a new one: random, or compliant with coaching."""
         self._robot_timer.stop()
         self._board += 1
-        deal = deal or create_deal(self._board)
+        deal = deal or self._create_deal()
         self.setWindowTitle(f"Bidding - Donne {self._board}")
         self.chaining = BidChaining(deal)
         self.scene.set_deal(deal)
         self._prepare_next_bid()
+
+    def _create_deal(self) -> Deal:
+        return self.coaching.create_deal() if self.coaching else create_deal(self._board)
+
+    def _quit(self):
+        self._robot_timer.stop()
+        self.quit_requested.emit()
 
     def _prepare_next_bid(self):
         self.scene.block_human_bid()
@@ -76,7 +99,10 @@ class PlayWindow(QMainWindow):
 
     def _play_robot_bid(self):
         player = self.chaining.current_player
-        sense = self.chaining.play_robot_bid()
+        if self.coaching and self.coaching.must_pass(player, self.chaining.raw_bids):
+            sense = self.chaining.play_robot_pass()
+        else:
+            sense = self.chaining.play_robot_bid()
         self.scene.add_bid(player, Bid(sense.raw_bid))
         self._show_selected_lengths()
         self._prepare_next_bid()

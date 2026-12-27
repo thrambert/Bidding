@@ -65,10 +65,56 @@ class SeatItem(QGraphicsObject):
         return QRectF(-self.WIDTH / 2, 0, self.WIDTH, self.HEIGHT)
 
 
+class SquareButtonItem(QGraphicsObject):
+    """Square button with rounded corners. Origin is the top left corner."""
+
+    clicked = pyqtSignal()
+
+    SIDE, RADIUS, FONT_SIZE = 72, 10, 13
+
+    def __init__(self, text: str, color: str, parent: QGraphicsItem | None = None):
+        super().__init__(parent)
+        self.text = text
+        self.color = color
+        self._hovered = False
+        self.setAcceptHoverEvents(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def boundingRect(self) -> QRectF:
+        return self._rect().adjusted(-2, -2, 2, 2)
+
+    def paint(self, painter: QPainter, option, widget=None):
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("#ffd54f"), 3) if self._hovered else Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(self.color))
+        painter.drawRoundedRect(self._rect(), self.RADIUS, self.RADIUS)
+        draw_text(painter, self._rect(), self.text, "white", self.FONT_SIZE)
+
+    def hoverEnterEvent(self, event):
+        self._hovered = True
+        self.update()
+
+    def hoverLeaveEvent(self, event):
+        self._hovered = False
+        self.update()
+
+    def mousePressEvent(self, event):
+        # Accepting press is required to receive release.
+        event.setAccepted(event.button() == Qt.MouseButton.LeftButton)
+
+    def mouseReleaseEvent(self, event):
+        if self._rect().contains(event.pos()):
+            self.clicked.emit()
+
+    def _rect(self) -> QRectF:
+        return QRectF(0, 0, self.SIDE, self.SIDE)
+
+
 class MatScene(QGraphicsScene):
     """
     The mat: bids are laid in front of each player, the bidding box is in the center, and
-    the hand of the human player is at the bottom. The bidding history is on the right.
+    the hand of the human player is at the bottom. The bidding history is on the right,
+    below the buttons to quit and to get a new deal.
 
     A bid clicked on once in the bidding box is described by a popup below it, once its
     meaning is given by show_bid_meaning. Clicked on again, or announced, it is chosen.
@@ -100,6 +146,7 @@ class MatScene(QGraphicsScene):
     _SIDE_ROW_HEIGHT = 320  # East and West bids are laid from top to bottom
     _BOX_TOP = 149
     _FAN_TOP = 620
+    _BUTTONS_TOP, _BUTTONS_GAP = 12, 24
 
     def __init__(self, parent=None):
         super().__init__(0, 0, self.WIDTH, self.HEIGHT, parent)
@@ -131,6 +178,13 @@ class MatScene(QGraphicsScene):
         self.history = BiddingHistoryItem(self.HEIGHT)
         self.history.setPos(self.MAT_WIDTH, 0)
         self.addItem(self.history)
+        self.quit_button = SquareButtonItem("Quitter", "#b3261e")
+        self.new_deal_button = SquareButtonItem("Nouvelle\ndonne", "#2e8b57")
+        side, gap = SquareButtonItem.SIDE, self._BUTTONS_GAP
+        left = self.MAT_WIDTH + (BiddingHistoryItem.WIDTH - 2 * side - gap) / 2
+        for index, button in enumerate((self.new_deal_button, self.quit_button)):
+            button.setPos(left + index * (side + gap), self._BUTTONS_TOP)
+            self.addItem(button)
         self.fan: HandFanItem | None = None
         self._message = ""
 
