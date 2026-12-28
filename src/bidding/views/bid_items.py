@@ -860,7 +860,7 @@ class BidMeaningPopupItem(QGraphicsObject):
     announced = pyqtSignal(object)
     closed = pyqtSignal()
 
-    TITLE = " Signification :"  # After the bid card
+    BEFORE_CARD, TITLE = "", " Signification :"  # Around the bid card
     ANNOUNCE_TEXT = "Annoncer "
     FOOTER_HEIGHT, BUTTON_HEIGHT, BUTTON_PADDING = 48, 32, 14
     CLOSE_SIZE, CLOSE_MARGIN = 12, 10
@@ -870,7 +870,8 @@ class BidMeaningPopupItem(QGraphicsObject):
     BAND_COLORS = (_H.DARK_BAND_COLOR, "black", _H.DARK_BAND_COLOR, _H.DARK_BAND_COLOR)
     TEXT_COLOR = _H.BAND_TEXT_COLOR  # As the bands of the history
     ANNOUNCE_COLOR = _SPECIAL_STYLES[PASS][1]  # As the pass card
-    HIGHLIGHT_TEXT_COLOR = "white"  # Of the title and of the announce button
+    HIGHLIGHT_TEXT_COLOR = "white"  # Of the announce button
+    TITLE_BACKGROUND, TITLE_COLOR, CROSS_COLOR = _H.COLUMN_COLOR, "white", TEXT_COLOR
 
     def __init__(self, parent: QGraphicsItem | None = None):
         super().__init__(parent)
@@ -945,9 +946,11 @@ class BidMeaningPopupItem(QGraphicsObject):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         h = self._H
         rects = self.band_rects()
-        colors = [h.COLUMN_COLOR, *self.BAND_COLORS, h.COLUMN_COLOR]
+        colors = [self.TITLE_BACKGROUND, *self.BAND_COLORS, h.COLUMN_COLOR]
         h.paint_band_backgrounds(painter, rects, colors)
-        h.paint_card_line(painter, rects[0], "", self.bid, self.TITLE, self.HIGHLIGHT_TEXT_COLOR)
+        h.paint_card_line(
+            painter, rects[0], self.BEFORE_CARD, self.bid, self.TITLE, self.TITLE_COLOR
+        )
         suit_count = len(h.SUIT_BANDS)
         for rect, text, suit in zip(
             self.suit_rects(), self.texts[:suit_count], self.suits[:suit_count], strict=True
@@ -955,7 +958,7 @@ class BidMeaningPopupItem(QGraphicsObject):
             h.paint_band_text(painter, rect, text, suit, self.TEXT_COLOR, indent=self.SUIT_INDENT)
         for rect, text in zip(rects[3:5], self.texts[suit_count:], strict=True):
             h.paint_band_text(painter, rect, text, None, self.TEXT_COLOR, centered=True)
-        painter.setPen(QPen(QColor(self.TEXT_COLOR), 2, cap=Qt.PenCapStyle.RoundCap))
+        painter.setPen(QPen(QColor(self.CROSS_COLOR), 2, cap=Qt.PenCapStyle.RoundCap))
         cross = self.close_rect()
         painter.drawLine(cross.topLeft(), cross.bottomRight())
         painter.drawLine(cross.topRight(), cross.bottomLeft())
@@ -988,3 +991,16 @@ class BidMeaningPopupItem(QGraphicsObject):
             self.closed.emit()
         elif self.announce_rect().contains(event.pos()):
             self.announced.emit(self.bid)
+
+
+class BestBidPopupItem(BidMeaningPopupItem):
+    """
+    Popup describing the bid a robot would have made instead of the human player. Its button
+    does not announce this bid: as the cross, it only closes the popup.
+    """
+
+    BEFORE_CARD, TITLE = "Meilleure enchère : ", ""
+    TITLE_BACKGROUND, TITLE_COLOR, CROSS_COLOR = "#ffb300", "#222222", "#222222"
+
+    def announce_text(self) -> str:
+        return "Continuer"

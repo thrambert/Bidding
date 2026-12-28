@@ -18,7 +18,7 @@ from bidding.views.windowers import Windower
 
 
 def _button(text: str, color: str, font_size: int = 18, radius: int = 12) -> QPushButton:
-    """Returns a rounded button. If it is checkable, it is gray until it is checked."""
+    """Returns a rounded button."""
     button = QPushButton(text)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setStyleSheet(
@@ -26,9 +26,33 @@ def _button(text: str, color: str, font_size: int = 18, radius: int = 12) -> QPu
         f" border-radius: {radius}px; font-size: {font_size}px; font-weight: bold;"
         " padding: 10px 18px; }"
         "QPushButton:hover, QPushButton:focus { border-color: #ffd54f; }"
-        'QPushButton[checkable="true"]:!checked { background: #4a4d55; }'
     )
     return button
+
+
+class ChoiceButton(QPushButton):
+    """Checkable button: gray, then gold with a check mark when it is chosen."""
+
+    CHECK_MARK = "✓ "
+
+    def __init__(self, text: str):
+        super().__init__(self.CHECK_MARK + text)
+        self._label = text
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet(
+            "QPushButton { background: #4a4d55; color: #dddddd; border: 3px solid #4a4d55;"
+            " border-radius: 12px; font-size: 18px; font-weight: bold; padding: 10px 18px; }"
+            "QPushButton:hover { border-color: #ffd54f; }"
+            "QPushButton:checked { background: #ffd54f; color: #222222; border-color: white; }"
+        )
+        self.ensurePolished()
+        self.setFixedWidth(self.sizeHint().width())  # Same width with or without check mark
+        self.toggled.connect(self._show_state)
+        self._show_state(False)
+
+    def _show_state(self, checked: bool):
+        self.setText(self.CHECK_MARK + self._label if checked else self._label)
 
 
 def _title(text: str, font_size: int = 28) -> QLabel:
@@ -143,8 +167,7 @@ class OptionsPage(QWidget):
         buttons = {}
         group = None
         for value, text in texts.items():
-            button = _button(text, HomePage.COACHING_COLOR)
-            button.setCheckable(True)
+            button = ChoiceButton(text)
             group = group or QButtonGroup(button)  # Deleted with the first button
             group.addButton(button)
             row.addWidget(button)

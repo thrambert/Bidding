@@ -2,6 +2,7 @@
 This module manages sequence of bids made during a game.
 """
 
+import logging
 from copy import deepcopy
 
 from bridgebots.deal import Deal
@@ -10,10 +11,15 @@ from bridgebots.deal_enums import Direction
 from bidding.bids.bid_engines import BidEngine
 from bidding.bids.bid_histories import BidHistory
 from bidding.bids.bid_senses import BidSense
+from bidding.bids.biddings import legal_bids
 from bidding.bids.bids import PASS
 from bidding.bids.hands import MetaSuit, RichHand
 from bidding.bids.points import PointZone
 from bidding.utils import MyDataException
+
+logger = logging.getLogger(__name__)
+
+BidDescription = tuple[BidSense, dict[MetaSuit, tuple[int, int]] | None, PointZone | None]
 
 
 class BidChaining:
@@ -70,9 +76,7 @@ class BidChaining:
         self._add_bid(bid_sense)
         return bid_sense
 
-    def preview_human_bid(
-        self, raw_bid: str
-    ) -> tuple[BidSense, dict[MetaSuit, tuple[int, int]] | None, PointZone | None]:
+    def preview_human_bid(self, raw_bid: str) -> BidDescription:
         """
         Returns sense of given bid of the human player, and the cards distribution and
         points it shows, as if it were played, without playing it.
@@ -80,7 +84,29 @@ class BidChaining:
         engine = deepcopy(self._bid_engine)
         hand = self.deal.hands[self.current_player]
         sense = engine.interpret_bid(hand, self._relative_vuln(), raw_bid)
-        rank = self._rank(self.raw_bids + [raw_bid], self.current_player)
+        return self._describe(engine, sense)
+
+    def best_human_bid(self) -> BidDescription | None:
+        """
+        Returns the bid a robot would make instead of the human player, described as in
+        preview_human_bid, without playing it. Returns None if rules lead to no legal bid:
+        the pass a robot makes in this case is not an advice.
+        """
+        engine = deepcopy(self._bid_engine)
+        hand = self.deal.hands[self.current_player]
+        try:
+            sense = engine.provide_bid(hand, self._relative_vuln())
+        except Exception:
+            logger.exception("Best bid can't be computed after %s", self.raw_bids)
+            return None
+        if sense.raw_bid not in legal_bids(self.raw_bids):
+            logger.warning("Illegal best bid %s after %s", sense.raw_bid, self.raw_bids)
+            return None
+        return self._describe(engine, sense)
+
+    def _describe(self, engine: BidEngine, sense: BidSense) -> BidDescription:
+        """Returns description of a bid of the current player, already stored in given engine."""
+        rank = self._rank(self.raw_bids + [sense.raw_bid], self.current_player)
         if rank is None:
             return sense, None, None
         return sense, engine.haze.cards_distribution(rank), engine.haze.points(rank)

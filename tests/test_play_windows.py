@@ -642,7 +642,10 @@ class TestPlayWindow(QtTestCase):
             self.window.resize(width, height)
             QTest.qWait(20)
             image = view.viewport().grab().toImage()
-            left = view.mapFromScene(MatScene.MAT_WIDTH, 0).x() + 2
+            # Image is in physical pixels: 2 per logical pixel on a Retina screen.
+            left = round(
+                (view.mapFromScene(MatScene.MAT_WIDTH, 0).x() + 2) * image.devicePixelRatio()
+            )
             for x in (left, image.width() - 1):
                 for y in (0, image.height() - 1):
                     self.assertEqual(image.pixelColor(x, y).name(), "#000000", (width, x, y))

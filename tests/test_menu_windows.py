@@ -90,8 +90,11 @@ def test_only_options_of_theme_are_shown(navigator, theme):
 
 def test_position_is_kept_for_next_deals(navigator):
     options = _select(navigator, Theme.OPEN_1SA)
-    _click(options.position_buttons[Position.RESPONDER])
-    assert not options.position_buttons[Position.OPENER].isChecked()
+    opener, responder = options.position_buttons.values()
+    assert (opener.text(), responder.text()) == ("✓ Ouvreur", "Répondant")
+    _click(responder)
+    assert (opener.text(), responder.text()) == ("Ouvreur", "✓ Répondant")
+    assert not opener.isChecked()
     _click(options.start_button)
     window = navigator.play_window
     assert window.coaching == Coaching(theme=Theme.OPEN_1SA, position=Position.RESPONDER)

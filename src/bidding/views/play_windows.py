@@ -11,10 +11,11 @@ from PyQt6.QtWidgets import QMainWindow
 from bidding.bids.biddings import final_contract, legal_bids
 from bidding.bids.bids import Bid
 from bidding.bids.coaching import Coaching
+from bidding.bids.hands import MetaSuit
 from bidding.deals.deal_engines import DealMaker, Vulnerability
 from bidding.views.bid_items import bid_text, length_sentence, points_sentence, sense_sentence
 from bidding.views.mat_views import DIRECTION_NAMES, MatScene, MatView
-from bidding.bids.sequences import BidChaining
+from bidding.bids.sequences import BidChaining, BidDescription
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ class PlayWindow(QMainWindow):
         self.scene = MatScene(self)
         self.scene.bid_chosen.connect(self._play_human_bid)
         self.scene.bid_selected.connect(self._show_bid_meaning)
+        self.scene.best_bid_closed.connect(self._prepare_next_bid)
         self.scene.history.player_selected.connect(self._show_selected_lengths)
         self.scene.quit_button.clicked.connect(self._quit)
         self.scene.new_deal_button.clicked.connect(lambda: self.start_deal())
@@ -108,25 +110,35 @@ class PlayWindow(QMainWindow):
         self._prepare_next_bid()
 
     def _play_human_bid(self, bid: Bid):
+        """With coaching, robots wait until the popup is closed if there was a better bid."""
+        best = self.chaining.best_human_bid() if self.coaching else None
         self.chaining.play_human_bid(bid.raw)
         self.scene.add_bid(MatScene.HUMAN, bid)
         self._show_selected_lengths()
-        self._prepare_next_bid()
+        if best and best[0].raw_bid != bid.raw:
+            self.scene.set_current_player(None)
+            self.scene.block_human_bid()
+            self.scene.show_best_bid(Bid(best[0].raw_bid), *self._description_texts(best))
+        else:
+            self._prepare_next_bid()
 
     def _show_bid_meaning(self, bid: Bid):
         """Shows what the bid selected by the human player would mean, if played."""
-        sentences, points, sense_text = {}, "", ""
+        texts = {}, "", ""
         try:
-            sense, distribution, zone = self.chaining.preview_human_bid(bid.raw)
+            texts = self._description_texts(self.chaining.preview_human_bid(bid.raw))
         except Exception:
             logger.exception("Meaning of bid %s can't be computed", bid.raw)
-        else:
-            sentences = {
-                suit: length_sentence(*spread) for suit, spread in (distribution or {}).items()
-            }
-            points = points_sentence(zone) if zone else ""
-            sense_text = sense_sentence(sense)
-        self.scene.show_bid_meaning(bid, sentences, points, sense_text)
+        self.scene.show_bid_meaning(bid, *texts)
+
+    @staticmethod
+    def _description_texts(description: BidDescription) -> tuple[dict[MetaSuit, str], str, str]:
+        """Returns sentences on suit lengths, points and sense, to show in a popup."""
+        sense, distribution, zone = description
+        sentences = {
+            suit: length_sentence(*spread) for suit, spread in (distribution or {}).items()
+        }
+        return sentences, points_sentence(zone) if zone else "", sense_sentence(sense)
 
     def _show_selected_lengths(self):
         """Shows suit lengths, points and sense of the last bid of the selected player."""

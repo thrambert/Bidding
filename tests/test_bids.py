@@ -57,6 +57,13 @@ class TestBidsAbove(unittest.TestCase):
         self.assertEqual(Bid("1C").first_bid_above(MetaSuit.SPADES).raw, "1P")
         self.assertEqual(Bid("1C").first_bid_above(MetaSuit.HEARTS).raw, "2C")
 
+    def test_no_bid_above_level_7(self):
+        self.assertEqual(Bid("7C").first_bid_above(MetaSuit.SPADES).raw, "7P")
+        self.assertEqual(Bid("7P").first_bid_above(MetaSuit.HEARTS).raw, "passe")
+        self.assertEqual(Bid("7P").first_bid_above(MetaSuit.SPADES).raw, "passe")
+        self.assertEqual(Bid("7SA").first_bid_above(MetaSuit.CLUBS).raw, "passe")
+        self.assertEqual(Bid("7P").first_bid_above_or_pass(MetaSuit.HEARTS).raw, "passe")
+
     def test_first_bid_above_or_pass(self):
         self.assertEqual(Bid("1C").first_bid_above_or_pass(MetaSuit.HEARTS).raw, "passe")
         self.assertEqual(Bid("1C").first_bid_above_or_pass(MetaSuit.SPADES).raw, "1P")

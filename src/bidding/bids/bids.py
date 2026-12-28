@@ -114,15 +114,20 @@ class Bid:
             return False
 
     def first_bid_above(self, for_suit: MetaSuit = None) -> Bid:
-        """Returns first suit bid higher than self, in given suit if filled, else in closest"""
+        """
+        Returns first suit bid higher than self, in given suit if filled, else in closest.
+        Returns pass if level 7 is exceeded."""
         suit = for_suit if for_suit else self.suit.next_suit()
         level = self.level + (1 if suit <= self.suit else 0)
-        return Bid(str(level) + suit.code)
+        if level <= 7:
+            return Bid(str(level) + suit.code)
+        else:
+            return Bid(PASS)
 
     def first_bid_above_or_pass(self, suit: MetaSuit) -> Bid:
         """Returns a bid in given suit above self bid, or pass if self suit equals given suit"""
         if suit == self.suit:
-            return Bid(SpecialBid.PASS.code)
+            return Bid(PASS)
         else:
             return self.first_bid_above(suit)
 
