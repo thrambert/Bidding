@@ -101,6 +101,12 @@ def sense_sentence(sense: BidSense) -> str:
     return "\n".join(lines)
 
 
+def reference_sentence(sense: BidSense) -> str:
+    """Returns page of SEF book if known, then sense id."""
+    page = f"SEF 2024 page {sense.sef_page}  " if sense.sef_page else ""
+    return f"{page}(sense id {sense.id})"
+
+
 def _font(size: int, bold=True) -> QFont:
     font = QFont(FONT_FAMILY)
     font.setPixelSize(size)
@@ -368,11 +374,12 @@ class BiddingBoxItem(QGraphicsObject):
     """
     Bidding cards offered to the human player: one row per level, one column per suit,
     and special bids below. A first click on a bid selects it, a second one chooses it.
+    If single_click is True, the first click chooses it.
     Origin of the item is the top left corner.
 
     Signals
-    bid_selected:   Emitted with the Bid the player clicked on once.
-    bid_chosen:     Emitted with the Bid the player clicked on again.
+    bid_selected:   Emitted with the Bid the player selected.
+    bid_chosen:     Emitted with the Bid the player chose.
     """
 
     bid_selected = pyqtSignal(object)
@@ -387,6 +394,7 @@ class BiddingBoxItem(QGraphicsObject):
         super().__init__(parent)
         self.buttons: dict[str, BidButtonItem] = {}
         self.selected: Bid | None = None
+        self.single_click = False
         for column, suit in enumerate(sorted(MetaSuit, key=lambda s: -s.rank)):
             for level in range(1, 8):
                 self._add_button(f"{level}{suit.code}", level - 1, column, 1)
@@ -417,7 +425,8 @@ class BiddingBoxItem(QGraphicsObject):
             button.set_selected(bid is not None and raw_bid == bid.raw)
 
     def _on_click(self, bid: Bid):
-        if self.selected is not None and self.selected == bid:  # Bid can't compare to None
+        selected_again = self.selected is not None and self.selected == bid  # Bid != None fails
+        if self.single_click or selected_again:
             self.bid_chosen.emit(bid)
         else:
             self.select(bid)
@@ -443,7 +452,9 @@ class BiddingHistoryItem(QGraphicsObject):
     lengths set by set_suit_bands (bands 2 to 5), points by set_points_band (band 6),
     and sense of the selected bid by set_sense_band (band 7). The id of this sense,
     set by set_sense_id, is shown at the bottom of the strip, below the training theme
-    set by set_theme_text, which remains from a deal to the next one.
+    set by set_theme_text and the results set by set_result_texts, which remain from a
+    deal to the next one. An advice on a bid of the deal, set by set_advice, is below them,
+    or congratulations shown by congratulate.
     A bid of North clears the bands and selects North.
 
     Signal
@@ -482,6 +493,11 @@ class BiddingHistoryItem(QGraphicsObject):
     SUIT_BANDS_INDENT = 29  # About 0.9 cm, added to the left margin of bands 2 to 5
     SENSE_ID_HEIGHT, SENSE_ID_FONT_SIZE = 30, 11
     THEME_HEIGHT, THEME_FONT_SIZE, THEME_COLOR = 26, 14, "#ffd54f"
+    RESULT_HEIGHT, RESULT_FONT_SIZE, RESULT_COLOR = 22, 13, "#eeeeee"
+    ADVICE_BEFORE, ADVICE_AFTER = "L'enchère ", " n'est pas optimale,"  # Around the bid
+    ADVICE_BEST = "il valait mieux annoncer "  # Before the best bid
+    BRAVO_TEXT, BRAVO_FONT_SIZE, BRAVO_COLOR = "Bravo !", 20, "#3cb371"
+    ADVICE_GAP, ADVICE_HEIGHTS, ADVICE_COLOR = 2, (34, 34, 22), "#ffb300"
     THEME_GAP = 140  # About 4 cm, between the theme and the sense id
 
     player_selected = pyqtSignal(object)
@@ -492,11 +508,17 @@ class BiddingHistoryItem(QGraphicsObject):
         self._first_column = 0
         self.bids: list[Bid] = []
         self.vulnerable: set[Direction] = set()
+        self.meanings_shown = True
         self.theme_text = ""
+        self.result_texts: list[str] = []
+        self.advice: tuple[Bid, BidSense] | None = None
+        self.congratulated = False
         self._clear_bands()
 
     def set_dealer(self, dealer: Direction):
-        """Clears bids and band texts, and selects the default player."""
+        """Clears bids, band texts and advice or congratulations, selects the default player."""
+        self.advice = None
+        self.congratulated = False
         self._first_column = self.DIRECTIONS.index(dealer)
         self.bids.clear()
         self._clear_bands()
@@ -561,6 +583,11 @@ class BiddingHistoryItem(QGraphicsObject):
     def sense_id_rect(self) -> QRectF:
         return QRectF(0, self._height - self.SENSE_ID_HEIGHT, self.WIDTH, self.SENSE_ID_HEIGHT)
 
+    def show_meanings(self, shown: bool):
+        """Shows or hides the bands, and the sense id, whatever the selected bid is."""
+        self.meanings_shown = shown
+        self.update()
+
     def set_theme_text(self, text: str):
         """Shows given training theme above the sense id, or nothing if it is empty."""
         self.theme_text = text
@@ -569,6 +596,45 @@ class BiddingHistoryItem(QGraphicsObject):
     def theme_rect(self) -> QRectF:
         top = self.sense_id_rect().top() - self.THEME_GAP - self.THEME_HEIGHT
         return QRectF(0, top, self.WIDTH, self.THEME_HEIGHT)
+
+    def set_result_texts(self, texts: list[str]):
+        """Shows given texts below the training theme, one per line."""
+        self.result_texts = list(texts)
+        self.update()
+
+    def result_rects(self) -> list[QRectF]:
+        top, height = self.theme_rect().bottom(), self.RESULT_HEIGHT
+        return [
+            QRectF(0, top + line * height, self.WIDTH, height)
+            for line in range(len(self.result_texts))
+        ]
+
+    def set_advice(self, bid: Bid, best: BidSense):
+        """Tells that the bid having given sense was better than bid."""
+        self.advice = (bid, best)
+        self.update()
+
+    def congratulate(self):
+        """Shows congratulations instead of an advice."""
+        self.congratulated = True
+        self.update()
+
+    def advice_rects(self) -> list[QRectF]:
+        """Rects of the 3 lines of the advice: bid, best bid, then its reference."""
+        rects, top = [], self.result_rects()[-1].bottom() + self.ADVICE_GAP
+        for height in self.ADVICE_HEIGHTS:
+            rects.append(QRectF(0, top, self.WIDTH, height))
+            top += height
+        return rects
+
+    def _paint_advice(self, painter: QPainter):
+        bid, best = self.advice
+        bid_rect, best_rect, reference_rect = self.advice_rects()
+        color = self.ADVICE_COLOR
+        self.paint_card_line(painter, bid_rect, self.ADVICE_BEFORE, bid, self.ADVICE_AFTER, color)
+        self.paint_card_line(painter, best_rect, self.ADVICE_BEST, Bid(best.raw_bid), "", color)
+        text = reference_sentence(best)
+        draw_text(painter, reference_rect, text, color, self.RESULT_FONT_SIZE, bold=False)
 
     def _clear_bands(self):
         """Selects the default player, without emitting signal, and clears band texts."""
@@ -692,7 +758,16 @@ class BiddingHistoryItem(QGraphicsObject):
         draw_text(
             painter, self.theme_rect(), self.theme_text, self.THEME_COLOR, self.THEME_FONT_SIZE
         )
-        if self.sense_id is not None:
+        for rect, text in zip(self.result_rects(), self.result_texts, strict=True):
+            draw_text(
+                painter, rect, text, self.RESULT_COLOR, self.RESULT_FONT_SIZE, bold=False
+            )
+        if self.advice:
+            self._paint_advice(painter)
+        elif self.congratulated:
+            rect = self.advice_rects()[0]
+            draw_text(painter, rect, self.BRAVO_TEXT, self.BRAVO_COLOR, self.BRAVO_FONT_SIZE)
+        if self.sense_id is not None and self.meanings_shown:
             draw_text(
                 painter,
                 self.sense_id_rect(),
@@ -703,13 +778,13 @@ class BiddingHistoryItem(QGraphicsObject):
             )
 
     def bands_visible(self) -> bool:
-        """Bands are hidden while there is no selected bid to describe."""
-        return self.selected_bid() is not None
+        """Bands are hidden while there is no selected bid to describe, or on demand."""
+        return self.meanings_shown and self.selected_bid() is not None
 
     def _paint_bands(self, painter: QPainter):
-        bid = self.selected_bid()
-        if not bid:
+        if not self.bands_visible():
             return
+        bid = self.selected_bid()
         rects = self.band_rects()
         colors = [self.COLUMN_COLOR] + [self.band_color(band) for band in range(2, 8)]
         self.paint_band_backgrounds(painter, rects, colors)
@@ -860,7 +935,7 @@ class BidMeaningPopupItem(QGraphicsObject):
     announced = pyqtSignal(object)
     closed = pyqtSignal()
 
-    BEFORE_CARD, TITLE = "", " Signification :"  # Around the bid card
+    TITLE = " Signification :"  # After the bid card
     ANNOUNCE_TEXT = "Annoncer "
     FOOTER_HEIGHT, BUTTON_HEIGHT, BUTTON_PADDING = 48, 32, 14
     CLOSE_SIZE, CLOSE_MARGIN = 12, 10
@@ -870,8 +945,7 @@ class BidMeaningPopupItem(QGraphicsObject):
     BAND_COLORS = (_H.DARK_BAND_COLOR, "black", _H.DARK_BAND_COLOR, _H.DARK_BAND_COLOR)
     TEXT_COLOR = _H.BAND_TEXT_COLOR  # As the bands of the history
     ANNOUNCE_COLOR = _SPECIAL_STYLES[PASS][1]  # As the pass card
-    HIGHLIGHT_TEXT_COLOR = "white"  # Of the announce button
-    TITLE_BACKGROUND, TITLE_COLOR, CROSS_COLOR = _H.COLUMN_COLOR, "white", TEXT_COLOR
+    HIGHLIGHT_TEXT_COLOR = "white"  # Of the title and of the announce button
 
     def __init__(self, parent: QGraphicsItem | None = None):
         super().__init__(parent)
@@ -946,11 +1020,9 @@ class BidMeaningPopupItem(QGraphicsObject):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         h = self._H
         rects = self.band_rects()
-        colors = [self.TITLE_BACKGROUND, *self.BAND_COLORS, h.COLUMN_COLOR]
+        colors = [h.COLUMN_COLOR, *self.BAND_COLORS, h.COLUMN_COLOR]
         h.paint_band_backgrounds(painter, rects, colors)
-        h.paint_card_line(
-            painter, rects[0], self.BEFORE_CARD, self.bid, self.TITLE, self.TITLE_COLOR
-        )
+        h.paint_card_line(painter, rects[0], "", self.bid, self.TITLE, self.HIGHLIGHT_TEXT_COLOR)
         suit_count = len(h.SUIT_BANDS)
         for rect, text, suit in zip(
             self.suit_rects(), self.texts[:suit_count], self.suits[:suit_count], strict=True
@@ -958,7 +1030,7 @@ class BidMeaningPopupItem(QGraphicsObject):
             h.paint_band_text(painter, rect, text, suit, self.TEXT_COLOR, indent=self.SUIT_INDENT)
         for rect, text in zip(rects[3:5], self.texts[suit_count:], strict=True):
             h.paint_band_text(painter, rect, text, None, self.TEXT_COLOR, centered=True)
-        painter.setPen(QPen(QColor(self.CROSS_COLOR), 2, cap=Qt.PenCapStyle.RoundCap))
+        painter.setPen(QPen(QColor(self.TEXT_COLOR), 2, cap=Qt.PenCapStyle.RoundCap))
         cross = self.close_rect()
         painter.drawLine(cross.topLeft(), cross.bottomRight())
         painter.drawLine(cross.topRight(), cross.bottomLeft())
@@ -991,16 +1063,3 @@ class BidMeaningPopupItem(QGraphicsObject):
             self.closed.emit()
         elif self.announce_rect().contains(event.pos()):
             self.announced.emit(self.bid)
-
-
-class BestBidPopupItem(BidMeaningPopupItem):
-    """
-    Popup describing the bid a robot would have made instead of the human player. Its button
-    does not announce this bid: as the cross, it only closes the popup.
-    """
-
-    BEFORE_CARD, TITLE = "Meilleure enchère : ", ""
-    TITLE_BACKGROUND, TITLE_COLOR, CROSS_COLOR = "#ffb300", "#222222", "#222222"
-
-    def announce_text(self) -> str:
-        return "Continuer"

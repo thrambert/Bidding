@@ -105,7 +105,8 @@ class ThemesPage(QWidget):
 
 class OptionsPage(QWidget):
     """
-    Options allowed by the theme: position of the player, and silence of opponents.
+    Options allowed by the theme: position of the player, and silence of opponents. Whatever
+    the theme is, meaning of bids can be hidden or shown.
 
     Signal
     validated:  Emitted with the Coaching when the start button is clicked on.
@@ -113,12 +114,14 @@ class OptionsPage(QWidget):
 
     validated = pyqtSignal(object)
     SILENCE_TEXTS = {True: "Adversaires silencieux", False: "Adversaires parlent"}
+    MEANINGS_TEXTS = {False: "Masquer", True: "Afficher"}
 
     def __init__(self):
         super().__init__()
         self.theme: Theme | None = None
         self.position_buttons: dict[Position, QPushButton] = {}
         self.silence_buttons: dict[bool, QPushButton] = {}
+        self.meanings_buttons: dict[bool, QPushButton] = {}
         self.start_button = _button("Commencer", HomePage.FREE_COLOR)
         self.start_button.clicked.connect(lambda: self.validated.emit(self.coaching()))
         self.back_button = _button("Retour", "#4a4d55")
@@ -150,9 +153,12 @@ class OptionsPage(QWidget):
             self.position_buttons = self._add_choices("Ta position", texts)
         if theme.may_silent:
             self.silence_buttons = self._add_choices("Adversaires", self.SILENCE_TEXTS)
+        self.meanings_buttons = self._add_choices(
+            "Signification des enchères", self.MEANINGS_TEXTS
+        )
 
     def coaching(self) -> Coaching:
-        options = {}
+        options = {"show_meanings": self._checked(self.meanings_buttons)}
         if self.position_buttons:
             options["position"] = self._checked(self.position_buttons)
         if self.silence_buttons:
@@ -222,9 +228,5 @@ class MenuWindow(QMainWindow):
         self.pages.setCurrentWidget(self.themes_page)
 
     def _select_theme(self, theme: Theme):
-        """A theme without any option starts at once."""
-        if theme.may_position or theme.may_silent:
-            self.options_page.set_theme(theme)
-            self.pages.setCurrentWidget(self.options_page)
-        else:
-            self.coaching_chosen.emit(Coaching(theme=theme))
+        self.options_page.set_theme(theme)
+        self.pages.setCurrentWidget(self.options_page)

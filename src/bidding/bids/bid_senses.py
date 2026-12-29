@@ -43,30 +43,33 @@ class BidSense(BaseModel):
     ____________________________________________________________________________
     Properties
 
-    id:            Unique. May be 0 when it is created from scratch not from file.
-    raw_bid:       Generic bid using symbolic suit.
-    points:        An interval of points in which the player's hand is.
-    distribution:  Distribution of the player's hand.
-    spade_count:   Number of cards into that suit, in format <=n, >=n, or n.
-    heart_count:   Idem
-    diamond_count: Idem
-    club_count:    Idem
-    par_suit_count:Number of cards into last suit bidded by the partner.
-    suit_count:    Number of cards in player suit given by his bid or by suit.
-    suit_stop:     True if the player stops the suit he gave in bid or in suit.
-    suit_control:  True if the player controls the suit.
-    suit_force:    True if the player has a force in the suit
-    stop_suits:    "opp": Stop opponent suits, "unnamed": Stop unnamed and opp suits.
-    artificial:    True if the bid is not natural but a convention.
-    forcing:       Indicates if the partner must bid in response.
-    family:        Family of bids (ex: Mickael's cuebids).
-    convention:    Name of convention.
-    comment:       Additional text on bid.
+    id:             Unique. May be 0 when it is created from scratch not from file.
+    raw_bid:        Generic bid using symbolic suit.
+    points:         An interval of points in which the player's hand is.
+    distribution:   Distribution of the player's hand.
+    spade_count:    Number of cards into that suit, in format <=n, >=n, or n.
+    heart_count:    Idem
+    diamond_count:  Idem
+    club_count:     Idem
+    par_suit_count: Number of cards into last suit bidded by the partner.
+    suit_count:     Number of cards in player suit given by his bid or by suit.
+    suit_stop:      True if the player stops the suit he gave in bid or in suit.
+    suit_control:   True if the player controls the suit.
+    suit_force:     True if the player has a force in the suit
+    stop_suits:     "opp": Stop opponent suits, "unnamed": Stop unnamed and opp suits.
+    artificial:     True if the bid is not natural but a convention.
+    forcing:        Indicates if the partner must bid in response.
+    family:         Family of bids (ex: Mickael's cuebids).
+    convention:     Name of convention.
+    comment:        Additional text on bid.
+    sef_page:       Page in SEF 2024 book.
 
     Private properties
-       remark: Attributes whose name has a leading underscore are not treated as
-       fields by Pydantic, and are not included in the model schema. They are not
-       validated or even set during calls to __init__, model_validate, etc.
+
+        remark: Attributes whose name has a leading underscore are not treated as
+        fields by Pydantic, and are not included in the model schema. They are not
+        validated or even set during calls to __init__, model_validate, etc.
+
     _rule_id:      Id of rule which provided sense, or 0 if no such rule.
     """
 
@@ -89,6 +92,7 @@ class BidSense(BaseModel):
     family: Annotated[str, Field(default=""), AfterValidator(_validated_family)]
     convention: str = ""
     comment: str = ""
+    sef_page: int = 0
     _rule_id = 0
 
     def four_suits_count(self) -> list[str]:

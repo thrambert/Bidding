@@ -188,9 +188,10 @@ class ExcelToCsv:
         "arg_bid",
     ]
     NUMERIC_FIELDS = [
-        "won_tricks",
-        "stops",
         "sense_id",
+        "stops",
+        "won_tricks",
+        "sef_page"
     ]
 
     def convert_rules(self, csv_fields: list[str]) -> RuleFile:

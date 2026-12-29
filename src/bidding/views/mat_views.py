@@ -10,7 +10,6 @@ from bidding.bids.bids import Bid
 from bidding.bids.hands import MetaSuit
 from bidding.views.bid_items import (
     DIRECTION_NAMES,
-    BestBidPopupItem,
     BiddingBoxItem,
     BiddingHistoryItem,
     BidMeaningPopupItem,
@@ -119,16 +118,15 @@ class MatScene(QGraphicsScene):
 
     A bid clicked on once in the bidding box is described by a popup below it, once its
     meaning is given by show_bid_meaning. Clicked on again, or announced, it is chosen.
+    If meanings are hidden by show_meanings, it is chosen at once.
 
     Signals
     bid_selected:   Emitted with the Bid of the bidding box the human player clicked on once.
     bid_chosen:     Emitted with the Bid chosen by the human player.
-    best_bid_closed: Emitted when the human player closes the popup of the best bid.
     """
 
     bid_selected = pyqtSignal(object)
     bid_chosen = pyqtSignal(object)
-    best_bid_closed = pyqtSignal()
     POPUP_GAP = 4  # Between the selected button and the popup
 
     MAT_WIDTH, HEIGHT = 860, 860
@@ -178,10 +176,6 @@ class MatScene(QGraphicsScene):
         self.popup.announced.connect(self._choose_bid)
         self.popup.closed.connect(self.close_popup)
         self.addItem(self.popup)
-        self.best_bid_popup = BestBidPopupItem()
-        self.best_bid_popup.announced.connect(self._close_best_bid)
-        self.best_bid_popup.closed.connect(self._close_best_bid)
-        self.addItem(self.best_bid_popup)
         self.history = BiddingHistoryItem(self.HEIGHT)
         self.history.setPos(self.MAT_WIDTH, 0)
         self.addItem(self.history)
@@ -197,7 +191,6 @@ class MatScene(QGraphicsScene):
 
     def set_deal(self, deal: Deal):
         """Clears the table, then shows the new hand of the human player."""
-        self.best_bid_popup.setVisible(False)
         for direction in Direction:
             self.bid_rows[direction].clear()
             self.seats[direction].set_status(
@@ -219,6 +212,11 @@ class MatScene(QGraphicsScene):
     def set_current_player(self, direction: Direction | None):
         for seat_direction, seat in self.seats.items():
             seat.set_active(seat_direction == direction)
+
+    def show_meanings(self, shown: bool):
+        """If meanings are hidden, a single click on a bid of the bidding box chooses it."""
+        self.bidding_box.single_click = not shown
+        self.history.show_meanings(shown)
 
     def ask_human_bid(self, legal_raw_bids: set[str]):
         self.bidding_box.set_legal_bids(legal_raw_bids)
@@ -243,19 +241,6 @@ class MatScene(QGraphicsScene):
         """Hides the popup and unselects the bid of the bidding box."""
         self.popup.setVisible(False)
         self.bidding_box.select(None)
-
-    def show_best_bid(
-        self, bid: Bid, suit_sentences: dict[MetaSuit, str], points_text: str, sense_text: str
-    ):
-        """Shows the bid a robot would have made, in a popup centered on the bidding box."""
-        self.best_bid_popup.set_meaning(bid, suit_sentences, points_text, sense_text)
-        center = self.bidding_box.sceneBoundingRect().center()
-        self.best_bid_popup.setPos(center - self.best_bid_popup.boundingRect().center())
-        self.best_bid_popup.setVisible(True)
-
-    def _close_best_bid(self):
-        self.best_bid_popup.setVisible(False)
-        self.best_bid_closed.emit()
 
     def _choose_bid(self, bid: Bid):
         self.close_popup()

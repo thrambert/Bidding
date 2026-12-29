@@ -13,7 +13,10 @@ from bidding.bids.files import CsvFile
 from bidding.utils import Asset
 
 RULE_DEFAULTS = {"opp_next_step": "", "camp_next_step": "", "won_tricks": 0, "stops": 0}
-SENSE_DEFAULTS = {f: False for f in ["suit_stop", "suit_control", "suit_force", "artificial"]}
+SENSE_DEFAULTS = {
+    **{f: False for f in ["suit_stop", "suit_control", "suit_force", "artificial"]},
+    "sef_page": 0,
+}
 
 
 class TempAssetsTestCase(unittest.TestCase):

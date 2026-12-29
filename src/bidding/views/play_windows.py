@@ -9,6 +9,7 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QMainWindow
 
 from bidding.bids.biddings import final_contract, legal_bids
+from bidding.bids.bid_senses import BidSense
 from bidding.bids.bids import Bid
 from bidding.bids.coaching import Coaching
 from bidding.bids.hands import MetaSuit
@@ -35,6 +36,9 @@ class PlayWindow(QMainWindow):
     scene:          The mat.
     chaining:       Bidding of the current deal.
     coaching:       Theme of the deals and its options, or None if deals are random.
+    seen_sense_ids: Last sense id of the human player in each deal of the current coaching.
+    played_deals:   Number of deals whose bidding was completed in the current coaching.
+    perfect_deals:  Number of these deals in which the human player made no incorrect bid.
 
     Signal
     quit_requested: Emitted when the human player wants to go back to the menu.
@@ -47,10 +51,14 @@ class PlayWindow(QMainWindow):
         self._board = 0
         self.chaining: BidChaining | None = None
         self.coaching: Coaching | None = None
+        self.seen_sense_ids: set[int] = set()
+        self.played_deals = 0
+        self.perfect_deals = 0
+        # First incorrect bid of the human player, and the one a robot would have made
+        self._first_mistake: tuple[Bid, BidSense] | None = None
         self.scene = MatScene(self)
         self.scene.bid_chosen.connect(self._play_human_bid)
         self.scene.bid_selected.connect(self._show_bid_meaning)
-        self.scene.best_bid_closed.connect(self._prepare_next_bid)
         self.scene.history.player_selected.connect(self._show_selected_lengths)
         self.scene.quit_button.clicked.connect(self._quit)
         self.scene.new_deal_button.clicked.connect(lambda: self.start_deal())
@@ -66,14 +74,22 @@ class PlayWindow(QMainWindow):
     def start_session(self, coaching: Coaching | None = None):
         """Starts a first deal of given coaching, or a random one. Next deals will be alike."""
         self._board = 0
+        self.chaining = None
         self.coaching = coaching
+        self.seen_sense_ids.clear()
+        self.played_deals = 0
+        self.perfect_deals = 0
+        self._show_results()
+        self.scene.show_meanings(coaching is None or coaching.show_meanings)
         self.scene.history.set_theme_text(coaching.theme.text if coaching else "")
         self.start_deal()
 
     def start_deal(self, deal: Deal | None = None):
         """Starts bidding on given deal, or on a new one: random, or compliant with coaching."""
         self._robot_timer.stop()
+        self._remember_sense()
         self._board += 1
+        self._first_mistake = None
         deal = deal or self._create_deal()
         self.setWindowTitle(f"Bidding - Donne {self._board}")
         self.chaining = BidChaining(deal)
@@ -81,7 +97,22 @@ class PlayWindow(QMainWindow):
         self._prepare_next_bid()
 
     def _create_deal(self) -> Deal:
-        return self.coaching.create_deal() if self.coaching else create_deal(self._board)
+        """With coaching, senses already seen are avoided, until there is no other one."""
+        if not self.coaching:
+            return create_deal(self._board)
+        deal = self.coaching.create_deal(self.seen_sense_ids)
+        if deal is None:
+            logger.info("Theme %s is exhausted: it starts again", self.coaching.theme.name)
+            self.seen_sense_ids.clear()
+            deal = self.coaching.create_deal()
+        return deal
+
+    def _remember_sense(self):
+        """Stores last sense id of the human player in current deal, even if not completed."""
+        if self.coaching and self.chaining:
+            sense_id = self.chaining.last_sense_id(MatScene.HUMAN)
+            if sense_id is not None:
+                self.seen_sense_ids.add(sense_id)
 
     def _quit(self):
         self._robot_timer.stop()
@@ -106,21 +137,46 @@ class PlayWindow(QMainWindow):
         else:
             sense = self.chaining.play_robot_bid()
         self.scene.add_bid(player, Bid(sense.raw_bid))
+        self._count_completed_deal()
         self._show_selected_lengths()
         self._prepare_next_bid()
 
     def _play_human_bid(self, bid: Bid):
-        """With coaching, robots wait until the popup is closed if there was a better bid."""
+        """
+        With coaching, first bid which differs from the one of a robot is kept in memory,
+        unless the latter has no documented sense (id 0): then any bid is accepted.
+        """
         best = self.chaining.best_human_bid() if self.coaching else None
         self.chaining.play_human_bid(bid.raw)
         self.scene.add_bid(MatScene.HUMAN, bid)
+        if best and best.id and best.raw_bid != bid.raw and not self._first_mistake:
+            self._first_mistake = bid, best
+        self._count_completed_deal()
         self._show_selected_lengths()
-        if best and best[0].raw_bid != bid.raw:
-            self.scene.set_current_player(None)
-            self.scene.block_human_bid()
-            self.scene.show_best_bid(Bid(best[0].raw_bid), *self._description_texts(best))
-        else:
-            self._prepare_next_bid()
+        self._prepare_next_bid()
+
+    def _count_completed_deal(self):
+        """
+        To call after each bid: with coaching, if it was the last one, updates results and
+        shows the best bid instead of the first mistake, or congratulations if there is none.
+        """
+        if self.coaching and self.chaining.completed():
+            self.played_deals += 1
+            self.perfect_deals += self._first_mistake is None
+            self._show_results()
+            if self._first_mistake:
+                self.scene.history.set_advice(*self._first_mistake)
+            else:
+                self.scene.history.congratulate()
+
+    def _show_results(self):
+        texts = []
+        if self.coaching:
+            rate = "–"
+            if self.played_deals:
+                rate = f"{round(100 * self.perfect_deals / self.played_deals)} %"
+            texts = [f"Donnes jouées : {self.played_deals}", f"Taux de réussite : {rate}"]
+        self.scene.history.set_result_texts(texts)
 
     def _show_bid_meaning(self, bid: Bid):
         """Shows what the bid selected by the human player would mean, if played."""

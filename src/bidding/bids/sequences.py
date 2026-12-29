@@ -84,13 +84,16 @@ class BidChaining:
         engine = deepcopy(self._bid_engine)
         hand = self.deal.hands[self.current_player]
         sense = engine.interpret_bid(hand, self._relative_vuln(), raw_bid)
-        return self._describe(engine, sense)
+        rank = self._rank(self.raw_bids + [raw_bid], self.current_player)
+        if rank is None:
+            return sense, None, None
+        return sense, engine.haze.cards_distribution(rank), engine.haze.points(rank)
 
-    def best_human_bid(self) -> BidDescription | None:
+    def best_human_bid(self) -> BidSense | None:
         """
-        Returns the bid a robot would make instead of the human player, described as in
-        preview_human_bid, without playing it. Returns None if rules lead to no legal bid:
-        the pass a robot makes in this case is not an advice.
+        Returns sense of the bid a robot would make instead of the human player, without
+        playing it. Returns None if rules lead to no legal bid: the pass a robot makes in
+        this case is not an advice.
         """
         engine = deepcopy(self._bid_engine)
         hand = self.deal.hands[self.current_player]
@@ -102,14 +105,7 @@ class BidChaining:
         if sense.raw_bid not in legal_bids(self.raw_bids):
             logger.warning("Illegal best bid %s after %s", sense.raw_bid, self.raw_bids)
             return None
-        return self._describe(engine, sense)
-
-    def _describe(self, engine: BidEngine, sense: BidSense) -> BidDescription:
-        """Returns description of a bid of the current player, already stored in given engine."""
-        rank = self._rank(self.raw_bids + [sense.raw_bid], self.current_player)
-        if rank is None:
-            return sense, None, None
-        return sense, engine.haze.cards_distribution(rank), engine.haze.points(rank)
+        return sense
 
     def _add_bid(self, bid_sense: BidSense):
         self._pass_count = self._pass_count + 1 if bid_sense.raw_bid == PASS else 0
@@ -143,6 +139,10 @@ class BidChaining:
         """Returns sense of the last bid of given player, or None."""
         senses = self.bid_chain[direction]
         return senses[-1] if senses else None
+
+    def last_sense_id(self, direction: Direction) -> int | None:
+        """Returns id of the last sense of given player, senses without id (0) being ignored."""
+        return next((s.id for s in reversed(self.bid_chain[direction]) if s.id), None)
 
     def completed(self) -> bool:
         dealer_bids = self.bid_chain[self.deal.dealer]
