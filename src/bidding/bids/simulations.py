@@ -3,14 +3,12 @@ Removable.
 This module is called by app.py to run bid_engines on generated deals.
 """
 
-from datetime import datetime
-
 from bridgebots.deal_enums import Direction
 
 from bidding.bids.bid_histories import BidHistory
 from bidding.bids.bid_rules import BidRule
-from bidding.deals.deal_engines import DealMaker, Vulnerability
 from bidding.bids.sequences import BidChaining
+from bidding.deals.deal_engines import DealMaker, Vulnerability
 
 # cards by suits spades,...,clubs for test deal:
 TEST_HANDS = []
@@ -39,8 +37,7 @@ def simulate_one_deal():
 
 def simulate_several_deals(count: int):
     deal_maker = DealMaker(Direction.NORTH, Vulnerability.NONE)
-    start_time = datetime.now()
-    for i in range(1, count + 1):
+    for _ in range(count):
         deal = deal_maker.create_random()
         bid_chaining = BidChaining(deal)
         bid_chaining.run(debug=True)

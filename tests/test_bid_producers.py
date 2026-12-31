@@ -119,9 +119,7 @@ class TestMakeLowestFittedBidOrPass(unittest.TestCase):
 
     def test_forced_player_never_bids_above_level_7(self):
         producer = make_producer("7P", PASS, forcing=Forcing.ONCE)
-        self.assertEqual(
-            producer._make_lowest_fitted_bid_or_pass(HEARTS_FIT, 40).raw_bid, PASS
-        )
+        self.assertEqual(producer._make_lowest_fitted_bid_or_pass(HEARTS_FIT, 40).raw_bid, PASS)
 
     def test_pass_shows_no_trump_count(self):
         """Opponent has bid our suit over partner no trump: haze can't store a count."""

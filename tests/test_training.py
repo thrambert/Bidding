@@ -5,6 +5,8 @@ from bridgebots.deal import Card, Deal, PlayerHand
 from bridgebots.deal_enums import Direction, Rank, Suit
 
 from bidding.bids.bid_engines import BidEngine
+from bidding.bids.bids import PASS
+from bidding.bids.hands import RichHand
 from bidding.bids.training import Theme, TrainingDeal
 from bidding.utils import Asset
 
@@ -50,7 +52,8 @@ def test_open_1_maj_fit():
         assert trump in (Suit.HEARTS, Suit.SPADES)
         assert 5 <= len(opener.suits[trump]) <= 7
         assert 12 <= _points(opener) <= 22
-        assert BidEngine().provide_bid(opener, 0).raw_bid == {Suit.HEARTS: "1C", Suit.SPADES: "1P"}[trump]
+        opening = {Suit.HEARTS: "1C", Suit.SPADES: "1P"}[trump]
+        assert BidEngine().provide_bid(opener, 0).raw_bid == opening
         assert 3 <= len(responder.suits[trump]) <= 5
         assert _points(responder) >= 6
 
@@ -116,12 +119,61 @@ def test_open_bicolor_has_more_5_4_than_5_5():
     assert second_lengths.count(4) > second_lengths.count(5) > 0
 
 
+@pytest.mark.parametrize("theme", [Theme.OPEN_1_MAJ_FIT, Theme.OPEN_BICOLOR])
+def test_player_2_has_less_than_11_hl(theme):
+    for deal in _deals(theme):
+        assert RichHand(deal.hands[deal.dealer.next()]).points_HL < 11
+
+
+def test_player_4_is_not_limited():
+    hands = [d.hands[d.dealer.offset(3)] for d in _deals(Theme.OPEN_BICOLOR)]
+    assert any(RichHand(hand).points_HL >= 11 for hand in hands)
+
+
+def test_rubensohl_opponent_overcalls_1sa():
+    for deal in _deals(Theme.RUBENSOHL):
+        engine = BidEngine()
+        assert engine.provide_legal_bid(deal.hands[deal.dealer], 0).raw_bid == "1SA"
+        assert engine.provide_legal_bid(deal.hands[deal.dealer.next()], 0).raw_bid != PASS
+
+
+def test_rubensohl_responder_has_enough_points():
+    for deal in _deals(Theme.RUBENSOHL):
+        responder = deal.hands[deal.dealer.partner()]
+        clubs, diamonds, hearts, spades = _lengths(responder)
+        may_texas = max(hearts, spades) >= 5 or max(clubs, diamonds) >= 6
+        assert _points(responder) >= (4 if may_texas else 8)
+
+
+def test_overcall_1sa():
+    for deal in _deals(Theme.OVERCALL_1SA):
+        overcaller = deal.hands[deal.dealer.next()]
+        assert 15 <= _points(deal.hands[deal.dealer]) <= 17
+        assert 9 <= _points(overcaller) <= 15
+        assert len(overcaller.cards) == 13
+        assert max(_lengths(overcaller)) >= 5
+
+
+def test_overcaller_lengths_are_renewed_when_points_are_impossible(monkeypatch):
+    """With only clubs and diamonds, overcaller has at most 4 points H over this dealer."""
+    dealer_hand = PlayerHand.from_string_lists(
+        spades=["5", "4", "3"],
+        hearts=["4", "3", "2"],
+        diamonds=["A", "K", "Q"],
+        clubs=["A", "K", "3", "2"],
+    )
+    distributions = iter([[7, 6, 0, 0], [2, 2, 5, 4]] * 1000)
+    monkeypatch.setattr(TrainingDeal, "_distribute", lambda *_: next(distributions))
+    hand = _training_deal()._overcall_1sa_overcaller_hand(dealer_hand)
+    assert _lengths(hand) == [2, 2, 5, 4]
+
+
 def test_distribute_respects_ranges_and_total():
     ranges = [range(5, 6), range(4, 6), range(4), range(4)]
     for _ in range(200):
         distribution = _training_deal()._distribute(ranges)
         assert sum(distribution) == 13
-        assert all(nbr in r for nbr, r in zip(distribution, ranges))
+        assert all(nbr in r for nbr, r in zip(distribution, ranges, strict=True))
 
 
 def test_distribute_rejects_impossible_ranges():

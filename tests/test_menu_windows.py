@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import QApplication
 from bidding.bids.bid_senses import _senses_by_id
 from bidding.bids.bids import PASS, Bid
 from bidding.bids.coaching import Coaching, Position
-from bidding.bids.training import Theme
+from bidding.bids.training import State, Theme
 from bidding.utils import Asset
 from bidding.views.bid_items import sense_sentence
 from bidding.views.navigators import Navigator
@@ -85,7 +85,7 @@ def test_only_options_of_theme_are_shown(navigator, theme):
     assert navigator.menu.pages.currentWidget() is options
     assert not navigator.play_window.isVisible()
     assert bool(options.position_buttons) == theme.may_position
-    assert bool(options.silence_buttons) == theme.may_silent
+    assert bool(options.silence_buttons) == (theme.opp_can_bid is State.MAYBE)
 
 
 def test_position_is_kept_for_next_deals(navigator):
@@ -104,6 +104,12 @@ def test_position_is_kept_for_next_deals(navigator):
         _click_item(window, window.scene.new_deal_button)
 
 
+@pytest.mark.parametrize("theme", [theme for theme in Theme if theme.may_position])
+def test_first_position_text(navigator, theme):
+    texts = [button.text() for button in _select(navigator, theme).position_buttons.values()]
+    assert texts == ["✓ Ouvreur" if theme.opening_side else "✓ Intervenant", "Répondant"]
+
+
 def test_speaking_opponents(navigator):
     options = _select(navigator, Theme.TAKEOUT_DOUBLE)
     _click(options.silence_buttons[False])
@@ -120,7 +126,7 @@ def test_theme_is_forgotten_by_free_bidding(navigator):
     assert navigator.play_window.scene.history.theme_text == ""
 
 
-@pytest.mark.parametrize("theme", list(Theme))
+@pytest.mark.parametrize("theme", [t for t in Theme if t.opp_can_bid is not State.YES])
 def test_silent_opponents_pass_after_opening(navigator, theme):
     window = navigator.play_window
     window.start_session(Coaching(theme=theme, position=Position.RESPONDER))

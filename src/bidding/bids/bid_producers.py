@@ -75,7 +75,7 @@ class BidProducer:
             next_bid = Bid(("4" if fit.major() else "5") + fit.suit.code)
             if next_bid > self.last_normal_bid:
                 return BidSense(id=0, raw_bid=next_bid.raw, forcing=Forcing.PASS.value)
-        
+
         return self._make_lowest_fitted_bid_or_pass(fit, pts)
 
     def _camp_is_slamming(self, fit: Fit, pts: int) -> bool:
@@ -88,11 +88,12 @@ class BidProducer:
     def _make_lowest_fitted_bid_or_pass(self, fit: Fit, pts: int) -> BidSense:
         next_bid = self.last_normal_bid.first_bid_above_or_pass(fit.suit)
         trump_count = "6" if self.partner_bid.is_NT() and next_bid.a_color else ""
-        if next_bid.level <= Bid.highest_level(pts):            
+        if next_bid.level <= Bid.highest_level(pts):
             return BidSense(id=0, raw_bid=next_bid.raw, suit_count=trump_count)
         elif self.forcing and self.forcing != Forcing.PASS:
-            return BidSense(id=0, raw_bid=next_bid.raw, suit_count=trump_count,
-                            forcing=Forcing.PASS.value)
+            return BidSense(
+                id=0, raw_bid=next_bid.raw, suit_count=trump_count, forcing=Forcing.PASS.value
+            )
         else:
             return BidSense.passe()
 

@@ -28,7 +28,6 @@ class Distribution:
         TRICOLOR = "tricolore"
         UNDEFINED = "indéfini"
 
-
     NUM_REGULAR = ["4-3-3-3", "4-4-3-2", "5-3-3-2"]
     NUM_UNICOLOR = [
         "6-3-2-2",

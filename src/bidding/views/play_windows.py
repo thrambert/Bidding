@@ -8,15 +8,15 @@ from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QMainWindow
 
-from bidding.bids.biddings import final_contract, legal_bids
 from bidding.bids.bid_senses import BidSense
+from bidding.bids.biddings import final_contract, legal_bids
 from bidding.bids.bids import Bid
 from bidding.bids.coaching import Coaching
 from bidding.bids.hands import MetaSuit
+from bidding.bids.sequences import BidChaining, BidDescription
 from bidding.deals.deal_engines import DealMaker, Vulnerability
 from bidding.views.bid_items import bid_text, length_sentence, points_sentence, sense_sentence
 from bidding.views.mat_views import DIRECTION_NAMES, MatScene, MatView
-from bidding.bids.sequences import BidChaining, BidDescription
 
 logger = logging.getLogger(__name__)
 

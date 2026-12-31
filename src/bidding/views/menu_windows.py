@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (
 )
 
 from bidding.bids.coaching import Coaching, Position
-from bidding.bids.training import Theme
+from bidding.bids.training import State, Theme
 from bidding.views.windowers import Windower
 
 
@@ -149,13 +149,11 @@ class OptionsPage(QWidget):
         self.position_buttons = {}
         self.silence_buttons = {}
         if theme.may_position:
-            texts = {position: position.text for position in Position}
+            texts = {position: position.text(theme) for position in Position}
             self.position_buttons = self._add_choices("Ta position", texts)
-        if theme.may_silent:
+        if theme.opp_can_bid is State.MAYBE:
             self.silence_buttons = self._add_choices("Adversaires", self.SILENCE_TEXTS)
-        self.meanings_buttons = self._add_choices(
-            "Signification des enchères", self.MEANINGS_TEXTS
-        )
+        self.meanings_buttons = self._add_choices("Signification des enchères", self.MEANINGS_TEXTS)
 
     def coaching(self) -> Coaching:
         options = {"show_meanings": self._checked(self.meanings_buttons)}

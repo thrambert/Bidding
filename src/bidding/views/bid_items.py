@@ -759,9 +759,7 @@ class BiddingHistoryItem(QGraphicsObject):
             painter, self.theme_rect(), self.theme_text, self.THEME_COLOR, self.THEME_FONT_SIZE
         )
         for rect, text in zip(self.result_rects(), self.result_texts, strict=True):
-            draw_text(
-                painter, rect, text, self.RESULT_COLOR, self.RESULT_FONT_SIZE, bold=False
-            )
+            draw_text(painter, rect, text, self.RESULT_COLOR, self.RESULT_FONT_SIZE, bold=False)
         if self.advice:
             self._paint_advice(painter)
         elif self.congratulated:

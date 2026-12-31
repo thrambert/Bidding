@@ -11,18 +11,29 @@ from pydantic import BaseModel, ConfigDict
 from bidding.bids.bid_engines import BidEngine
 from bidding.bids.bids import PASS
 from bidding.bids.sequences import BidChaining
-from bidding.bids.training import Theme, TrainingDeal
+from bidding.bids.training import State, Theme, TrainingDeal
 
 
 class Position(Enum):
-    """Position of the human player in his camp, when the theme lets him choose it."""
+    """
+    Position of the human player in his camp. The opener is the first player of the camp to
+    speak: he overcalls if the theme is not on opening side.
+    """
 
-    OPENER = ("Ouvreur", Direction.SOUTH)
-    RESPONDER = ("Répondant", Direction.NORTH)
+    OPENER = ("Ouvreur", "Intervenant", Direction.SOUTH)
+    RESPONDER = ("Répondant", "Répondant", Direction.NORTH)
 
-    def __init__(self, text: str, dealer: Direction):
-        self.text = text
-        self.dealer = dealer
+    def __init__(self, opening_text: str, overcall_text: str, first_player: Direction):
+        self._opening_text = opening_text
+        self._overcall_text = overcall_text
+        self._first_player = first_player  # First player of North-South to speak
+
+    def text(self, theme: Theme) -> str:
+        return self._opening_text if theme.opening_side else self._overcall_text
+
+    def dealer(self, theme: Theme) -> Direction:
+        """Returns first player of North-South, or the opponent just before him."""
+        return self._first_player if theme.opening_side else self._first_player.offset(3)
 
 
 class Coaching(BaseModel):
@@ -32,8 +43,8 @@ class Coaching(BaseModel):
     Properties
     theme:      Theme of all deals.
     position:   Ignored if theme.may_position is False.
-    silent:     True if opponents pass, except to open when the theme requires it. It can be
-                False only if theme.may_silent: other themes are always in opponents silence.
+    silent:     True if opponents pass, except to open when the theme requires it. Ignored
+                unless theme.opp_can_bid is State.MAYBE: other themes impose it.
     show_meanings: True to show the meaning of bids to the human player while he bids.
     """
 
@@ -50,8 +61,9 @@ class Coaching(BaseModel):
 
     @property
     def dealer(self) -> Direction:
-        """Without choice of position, West opens, then North and South intervene."""
-        return self.position.dealer if self.theme.may_position else Direction.WEST
+        """Without choice of position, the human player is the responder."""
+        position = self.position if self.theme.may_position else Position.RESPONDER
+        return position.dealer(self.theme)
 
     def create_deal(self, excluded_sense_ids: Collection[int] = ()) -> Deal | None:
         """
@@ -93,7 +105,9 @@ class Coaching(BaseModel):
         return is_opponent and self._opponents_silent() and bool(raw_bids)
 
     def _opponents_silent(self) -> bool:
-        return self.silent or not self.theme.may_silent
+        if self.theme.opp_can_bid is State.MAYBE:
+            return self.silent
+        return self.theme.opp_can_bid is State.NO
 
     @staticmethod
     def _third_player_bids(deal: Deal) -> bool:
