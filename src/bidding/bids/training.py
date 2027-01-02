@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from enum import Enum
-from random import choice, random, shuffle
+import random
 
 from bridgebots.deal import Card, Deal, PlayerHand
 from bridgebots.deal_enums import Direction, Rank, Suit
@@ -36,11 +36,12 @@ class Theme(Enum):
     opp_can_bid:        State.NO: they cannot bid, YES: they can, MAYBE: user has
                         to choose yes or no
     """
-
     OPEN_1_MAJ_FIT = ("Ouverture 1 en majeure avec fit", True, True, State.NO)
-    TAKEOUT_DOUBLE = ("Contre d'appel", False, False, State.MAYBE)
-    OPEN_1SA = ("Ouverture 1SA", True, True, State.NO)
+    OPEN_2M = ("Ouverture en 2 majeur faible", True, True, State.MAYBE)
     OPEN_BICOLOR = ("Bicolore de l'ouvreur", True, True, State.NO)
+    OPEN_1SA = ("Ouverture 1SA", True, True, State.NO)
+    OPEN_2SA = ("Ouverture 2SA", True, True, State.NO)
+    TAKEOUT_DOUBLE = ("Contre d'appel", False, False, State.MAYBE)
     OVERCALL_1SA = ("Intervention sur ouverture de 1SA", False, True, State.MAYBE)
     RUBENSOHL = ("Convention Rubensohl", True, True, State.YES)
 
@@ -54,9 +55,9 @@ class Theme(Enum):
 
 class TrainingDeal:
     """
-    This class builds a deal with some random. Deal is build for a given training
-    theme, and it applies constraints on some players hands depending on the theme.
-    Dealer hand is the main hand with constraint.
+    This class builds a deal with some random for a given training theme,
+    and it applies constraints on some players hands depending on the theme.
+    The dealer always makes a bid and does not pass when the game begins.
     ____________________________________________________________________________
     Properties
     theme:              Theme for bid training
@@ -92,7 +93,7 @@ class TrainingDeal:
     def _open_1_maj_fit_constrained_hands(self) -> dict:
         """Returns constrained hands for OPEN_1_MAJ_FIT theme"""
         hands: dict[Direction, PlayerHand] = {}
-        trump = Suit.SPADES if random() > 0.5 else Suit.HEARTS
+        trump = random.choice({Suit.SPADES, Suit.HEARTS})
         hands[self.dealer] = self._open_1_maj_fit_dealer_hand(trump)
         responder = self._player(id=3)
         hands[responder] = self._open_1_maj_fit_responder_hand(trump, hands[self.dealer])
@@ -115,7 +116,7 @@ class TrainingDeal:
 
     def _open_1_maj_fit_responder_hand(self, trump: Suit, dealer_hand: PlayerHand) -> PlayerHand:
         """Returns responder hand for OPEN_1_MAJ_FIT theme"""
-        nbr_wished_trumps = 3 + int(random() * 3)
+        nbr_wished_trumps = random.randrange(3, 6)
         cards: list[Card] = []
         while self._count_point_H(cards) < 6:
             cards = self._pick_cards(trump, nbr_wished_trumps, dealer_hand.suits[trump])
@@ -123,11 +124,98 @@ class TrainingDeal:
         return PlayerHand.from_cards(cards)
 
     # ---------------------------------------------------------------------------
+    # Theme OPEN_2M
+    # ---------------------------------------------------------------------------
+
+    def _open_2m_constrained_hands(self) -> dict:
+        dealer_hand = self._open_2m_dealer_hand()
+        responder_hand = self._full_hand(pts=range(8, 17), dealed_cards=dealer_hand.cards)
+        return {self.dealer: dealer_hand, self._player(id=3): responder_hand}
+
+    def _open_2m_dealer_hand(self) -> PlayerHand:
+        major = Suit.SPADES if random.random() > 0.5 else Suit.HEARTS
+        while True:
+            cards = self._pick_cards(suit=major, nbr=6, dealed_rks=[], pts=range(4, 11))
+            self._complete_hand_cards(cards, [])
+            at_most_one_ace = sum([1 for c in cards if c.rank == Rank.ACE]) <= 1
+            if self._count_point_H(cards) in range(5, 11) and at_most_one_ace:
+                return PlayerHand.from_cards(cards)
+
+    # ---------------------------------------------------------------------------
+    # Themes OPEN_1SA and OPEN_2SA
+    # ---------------------------------------------------------------------------
+
+    def _open_1sa_constrained_hands(self) -> dict:
+        hands: dict[Direction, PlayerHand] = {}
+        hands[self.dealer] = self._open_sa_dealer_hand(level=1)
+        responder = self._player(id=3)
+        hands[responder] = self._open_sa_responder_hand(hands[self.dealer], level=1)
+        return hands
+
+    def _open_2sa_constrained_hands(self) -> dict:
+        hands: dict[Direction, PlayerHand] = {}
+        hands[self.dealer] = self._open_sa_dealer_hand(level=2)
+        responder = self._player(id=3)
+        hands[responder] = self._open_sa_responder_hand(hands[self.dealer], level=2)
+        return hands
+
+    def _open_sa_dealer_hand(self, level: int) -> PlayerHand:
+        """Returns a player hand to open 1SA or 2SA depending on level"""
+        requested_points = range(20, 22) if level == 2 else range(15, 18)
+        while True:
+            distribution = list(map(int, random.choice(Distribution.NUM_REGULAR).split("-")))
+            random.shuffle(distribution)
+            while 5 in distribution[2:]:  # 5-card suit shall be a minor
+                random.shuffle(distribution)
+            hand = self._full_hand(pts=requested_points, distribution=distribution)
+            if self._player_raw_bid(hand) == str(level) + "SA":
+                return hand
+
+    def _open_sa_responder_hand(self, dealer_hand: PlayerHand, level: int) -> PlayerHand:
+        """Returns a player hand who responds to 1SA or 2SA depending on level"""
+        max_length = int(4 + 3 * (random.random() ** 1.5))
+        has_long = max_length >= 5
+        distribution = [max_length, 1, 3, 9 - max_length] if has_long else []
+        random.shuffle(distribution)
+        points = range(1 if has_long else 8 if level == 1 else 4, 17)
+        return self._full_hand(points, dealer_hand.cards, distribution)
+
+    # ---------------------------------------------------------------------------
+    # Theme OPEN_BICOLOR
+    # ---------------------------------------------------------------------------
+
+    def _open_bicolor_constrained_hands(self) -> dict:
+        hands: dict[Direction, PlayerHand] = {}
+        second_length = 4 if random.random() < self.BICOLOR_5_4_RATIO else 5
+        card_ranges = [range(5, 6), range(second_length, second_length + 1), range(4), range(4)]
+        random.shuffle(card_ranges)
+        distribution = self._distribute(card_ranges)
+        hands[self.dealer] = self._full_hand(pts=range(12, 23), distribution=distribution)
+        responder = self._player(id=3)
+        hands[responder] = self._open_bicolor_responder_hand(hands[self.dealer], distribution)
+        hands[self._player(id=2)] = self._weak_player_2_hand(hands)
+        return hands
+
+    def _open_bicolor_responder_hand(
+        self, dealer_hand: PlayerHand, dealer_distribution: list[int]
+    ) -> PlayerHand:
+        card_ranges = []
+        for suit_rank, count in enumerate(dealer_distribution):
+            if count == 5:
+                min_nbr_cards_to_fit = 5 - suit_rank if suit_rank <= 1 else 3
+                card_ranges.append(range(min_nbr_cards_to_fit))  # means < min_nbr
+            elif count == 4 and suit_rank >= 2:
+                card_ranges.append(range(4))
+            else:
+                card_ranges.append(range(6))
+        return self._full_hand(range(6, 12), dealer_hand.cards, self._distribute(card_ranges))
+    
+    # ---------------------------------------------------------------------------
     # Theme TAKEOUT_DOUBLE
     # ---------------------------------------------------------------------------
 
     def _takeout_double_constrained_hands(self) -> dict:
-        double_wished = random() < self.TAKEOUT_DOUBLE_RATIO
+        double_wished = random.random() < self.TAKEOUT_DOUBLE_RATIO
         while True:
             # Both hands are renewed, as a double may be nearly impossible over some dealer hands
             dealer_hand, opening_suit = self._takeout_double_dealer_hand()
@@ -152,65 +240,6 @@ class TrainingDeal:
             hand = self._full_hand(pts=range(12, 15), dealed_cards=dealer_hand.cards)
             if len(hand.suits[opening_suit]) <= 2:
                 return hand
-
-    # ---------------------------------------------------------------------------
-    # Theme OPEN_1SA
-    # ---------------------------------------------------------------------------
-
-    def _open_1sa_constrained_hands(self) -> dict:
-        hands: dict[Direction, PlayerHand] = {}
-        hands[self.dealer] = self._open_sa_dealer_hand(level=1)
-        responder = self._player(id=3)
-        hands[responder] = self._open_1sa_responder_hand(hands[self.dealer])
-        return hands
-
-    def _open_1sa_responder_hand(self, dealer_hand: PlayerHand) -> PlayerHand:
-        wished_longest_length = int(4 + 3 * (random() ** 2))
-        if wished_longest_length < 5:
-            return self._full_hand(pts=range(8, 17), dealed_cards=dealer_hand.cards)
-        else:
-            distribution = [wished_longest_length, 1, 3, 9 - wished_longest_length]
-            shuffle(distribution)
-            return self._full_hand(
-                pts=range(1, 17), dealed_cards=dealer_hand.cards, distribution=distribution
-            )
-
-    # ---------------------------------------------------------------------------
-    # Theme OPEN_BICOLOR
-    # ---------------------------------------------------------------------------
-
-    def _open_bicolor_constrained_hands(self) -> dict:
-        hands: dict[Direction, PlayerHand] = {}
-        second_length = 4 if random() < self.BICOLOR_5_4_RATIO else 5
-        card_ranges = [range(5, 6), range(second_length, second_length + 1), range(4), range(4)]
-        shuffle(card_ranges)
-        distribution = self._distribute(card_ranges)
-        hands[self.dealer] = self._open_bicolor_dealer_hand(distribution)
-        responder = self._player(id=3)
-        hands[responder] = self._open_bicolor_responder_hand(hands[self.dealer], distribution)
-        hands[self._player(id=2)] = self._weak_player_2_hand(hands)
-        return hands
-
-    def _open_bicolor_dealer_hand(self, distribution: list[int]) -> PlayerHand:
-        return self._full_hand(pts=range(12, 23), distribution=distribution)
-
-    def _open_bicolor_responder_hand(
-        self, dealer_hand: PlayerHand, dealer_distribution: list[int]
-    ) -> PlayerHand:
-        card_ranges = []
-        for suit_rank, count in enumerate(dealer_distribution):
-            if count == 5:
-                min_nbr_cards_to_fit = 5 - suit_rank if suit_rank <= 1 else 3
-                card_ranges.append(range(min_nbr_cards_to_fit))  # means < min_nbr
-            elif count == 4 and suit_rank >= 2:
-                card_ranges.append(range(4))
-            else:
-                card_ranges.append(range(6))
-        return self._full_hand(
-            pts=range(6, 12),
-            dealed_cards=dealer_hand.cards,
-            distribution=self._distribute(card_ranges),
-        )
 
     # ---------------------------------------------------------------------------
     # Theme OVERCALL_1SA
@@ -243,7 +272,7 @@ class TrainingDeal:
         ]
         while True:
             # Lengths are renewed, as 9 points H may be impossible with the cards left by dealer
-            lengths = list(map(int, list(choice(VARIANT_LENGTHS))))
+            lengths = list(map(int, list(random.choice(VARIANT_LENGTHS))))
             remain = 13 - sum(lengths)
             card_ranges = [range(0, remain + 1) if n == 0 else range(n, n + 1) for n in lengths]
             pile = [c for c in get_52_cards() if c not in dealer_hand.cards]
@@ -267,7 +296,7 @@ class TrainingDeal:
 
     def _rubensohl_responder_hand(self, hands: list[PlayerHand]) -> PlayerHand:
         dealed_cards = [card for hand in hands.values() for card in hand.cards]
-        may_texas = random() < 0.5
+        may_texas = random.random() < 0.5
         required_min_points = 4 if may_texas else 8
         while True:
             cards = []
@@ -283,16 +312,6 @@ class TrainingDeal:
     # Common functions
     # ---------------------------------------------------------------------------
 
-    def _open_sa_dealer_hand(self, level: int) -> PlayerHand:
-        """Returns a player hand to open 1SA or 2SA depending on level"""
-        distribution = list(map(int, Distribution.NUM_REGULAR[int(3 * random())].split("-")))
-        shuffle(distribution)
-        while 5 in distribution[2:]:  # 5-card suit shall be a minor
-            shuffle(distribution)
-        return self._full_hand(
-            pts=range(20, 22) if level == 2 else range(15, 18), distribution=distribution
-            )
-
     def _weak_player_2_hand(self, hands: dict[Direction, PlayerHand]) -> PlayerHand:
         """Returns a hand of at most PLAYER_2_MAX_HL points HL, excluding cards of given hands"""
         dealed_cards = [card for hand in hands.values() for card in hand.cards]
@@ -303,6 +322,10 @@ class TrainingDeal:
             if RichHand(hand).points_HL <= self.PLAYER_2_MAX_HL:
                 return hand
 
+    def _player_raw_bid(self, player_hand: PlayerHand) -> str:
+        """Returns bid of player, according to bid engine"""
+        return BidEngine().provide_bid(player_hand, relative_vuln=0).raw_bid
+        
     def _player_2_raw_bid(self, dealer_hand: PlayerHand, player_2_hand: PlayerHand) -> str:
         """Returns bid of player 2 over dealer opening, according to bid engine"""
         engine = BidEngine()
@@ -314,22 +337,26 @@ class TrainingDeal:
         return self.SUIT_OPENINGS.get(BidEngine().provide_bid(hand, relative_vuln=0).raw_bid)
 
     def _long_suit_for_texas(self, dealed_cards: list[Card]) -> tuple[Suit, int]:
-        """Return a random suit and its nbr requested cards, checking that
+        """Returns a random suit and its nbr requested cards, checking that
         dealed cards in that suit are no more than (13 - nbr)."""
         compliant_suits = []
         for suit in Suit:
             nbr = 5 if suit in (Suit.SPADES, Suit.HEARTS) else 6
             if nbr + sum(map(lambda c: c.suit == suit, dealed_cards)) <= 13:
                 compliant_suits.append((suit, nbr))
-        shuffle(compliant_suits)
-        return compliant_suits[0]
+        return random.choice(compliant_suits)
 
-    def _pick_cards(self, suit: Suit, nbr: int, dealed_ranks: list[Rank]) -> list[Card]:
-        """Returns nbr random cards for a suit excluding dealed_ranks"""
-        assert nbr <= 13 - len(dealed_ranks), "number cards to pick > remaining cards"
-        remaining_cards = list(c for c in self._get_13_cards(suit) if c.rank not in dealed_ranks)
-        shuffle(remaining_cards)
-        return remaining_cards[0:nbr]
+    def _pick_cards(
+        self, suit: Suit, nbr: int, dealed_rks: list[Rank], pts: range = range(0, 11)
+    ) -> list[Card]:
+        """Returns nbr random cards for a suit excluding dealed_ranks inside range of points"""
+        remaining_cards = [c for c in self._get_13_cards(suit) if c.rank not in dealed_rks]
+        assert nbr <= 13 - len(dealed_rks), "number cards to pick > remaining cards"
+        assert pts.start <= self._count_point_H(remaining_cards), "pts too high"
+        while True:
+            picked_cards = random.sample(remaining_cards, nbr)
+            if self._count_point_H(picked_cards) in pts:
+                return picked_cards
 
     def _complete_hand_cards(self, hand_cards: list[Card], dealed_cards: list[Card]) -> None:
         """
@@ -364,7 +391,7 @@ class TrainingDeal:
             "incorrect card ranges !"
         )
         while sum(cards_nbr) < 13:
-            suit_index = int(4 * random())
+            suit_index = random.randrange(0, 4)
             if cards_nbr[suit_index] < card_ranges[suit_index].stop - 1:
                 cards_nbr[suit_index] += 1
         return cards_nbr
@@ -376,9 +403,9 @@ class TrainingDeal:
         Returns 13 cards hand in points H range and having given number of cards per suit,
         and excluding already dealed cards.
         Args
-        pts: Range of total points H return cards shall reach
-        dealed_cards: Cards already dealed (distribuées). May be empty
-        distribution: Number cards per suit from clubs to spades, or no constraint if empty.
+        pts: Range of total points H return cards shall reach.
+        dealed_cards: Cards already dealed (distribuées), may be empty.
+        distribution: Cards count per suit from clubs to spades, or no constraint if empty.
         """
         assert sum(distribution) in {0, 13}, (
             "Distribution of cards per suit shall totalize 0 or 13 cards !"

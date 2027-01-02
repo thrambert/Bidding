@@ -517,6 +517,9 @@ class RuleAnalyzer:
     def _one_major_ace_check(self) -> bool:
         return self.hand.has_one_major_ace_and_no_minor()
 
+    def _at_most_1_ace_check(self) -> bool:
+        return self.hand.aces_count <= 1
+    
     def _all_controls_check(self) -> bool:
         """Return True if player controls the 4 suits"""
         return len(self.hand.controlled_suit_codes()) == 4
